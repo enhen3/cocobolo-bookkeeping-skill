@@ -8,6 +8,7 @@
 - First run builds a private virtual environment from a host Python 3.11+, using binary wheels and the Tsinghua, Aliyun, then PyPI indexes. A user-level Python install happens only after an explicit yes, and only inside the household data folder.
 - Next month can read back category, note and status by transaction id. A broken workbook is skipped instead of guessed.
 - Docs for households, a security note, parser contribution steps, and issue templates. CI covers Ubuntu, macOS and Windows on Python 3.11–3.13.
+- Windows runs in UTF-8 mode. Text files stay LF so the pinned source hashes match a Windows checkout.
 
 ## 2026-11-05 — Cocobolo branding
 

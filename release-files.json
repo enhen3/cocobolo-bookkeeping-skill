@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "files": [
+    ".gitattributes",
     ".github/ISSUE_TEMPLATE/bank-parser.md",
     ".github/ISSUE_TEMPLATE/bug.md",
     ".github/ISSUE_TEMPLATE/config.yml",
@@ -129,6 +130,7 @@
     "scripts/roundtrip.py",
     "scripts/run_month.py",
     "scripts/taxonomy.py",
+    "scripts/utf8io.py",
     "scripts/visualize.py",
     "tests/test_distribution.py",
     "tests/test_presentation.py",

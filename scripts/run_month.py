@@ -223,4 +223,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    import utf8io
+    utf8io.ensure()
     sys.exit(main())

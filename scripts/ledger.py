@@ -276,7 +276,7 @@ def record_note(root, payload, config):
         if not re.fullmatch(r"[a-f0-9]{64}", predecessor):
             raise ValueError("invalid predecessor event id")
         matches = list((Path(root) / "inbox" / owner).glob("*/" + predecessor + ".json"))
-        if len(matches) != 1 or json.loads(matches[0].read_text()).get("owner") != owner:
+        if len(matches) != 1 or json.loads(matches[0].read_text(encoding="utf-8")).get("owner") != owner:
             raise ValueError("correction predecessor must exist for this owner")
     payload = dict(payload)
     if payload.get("amount") is not None:
@@ -376,7 +376,7 @@ def report(ledger, month, config):
     validate_config(config)
     ledger = Path(ledger).resolve()
     start, end = month_bounds(month)
-    entries = validate_ledger_text(ledger.read_text())
+    entries = validate_ledger_text(ledger.read_text(encoding="utf-8"))
     net_expenses = net_income = Decimal("0")
     pending = unassigned = ambiguous = 0
     uncategorized = False
@@ -418,7 +418,7 @@ def report(ledger, month, config):
     coverage = coverage_status(ledger, month)
     coverage_path = ledger.parent / "coverage.json"
     if coverage["valid"] and coverage_path.exists():
-        obj = json.loads(coverage_path.read_text())
+        obj = json.loads(coverage_path.read_text(encoding="utf-8"))
         identity = lambda r: tuple(r.get(k) for k in ("owner", "source_type", "account"))
         if set(obj.get("expected_owners", [])) != set(config["owners"]) or set(map(identity, obj.get("required_streams", []))) != set(map(identity, config["required_streams"])):
             coverage["valid"] = False
@@ -464,7 +464,7 @@ def write_report(ledger, month, config, output_dir):
     md += ''.join(f'- {escape(x["date"])}：{escape(x["description"])}（{escape(x["id"])}）\n' for x in result['pending_items'])
     md += '\n来源覆盖或归属未齐时，不比较家庭成员消费高低。\n'
     immutable_write(directory / (month + ".md"), md)
-    if json.loads(json_path.read_text()) != result:
+    if json.loads(json_path.read_text(encoding="utf-8")) != result:
         raise RuntimeError("report readback mismatch")
     return json_path
 
@@ -510,7 +510,7 @@ def main():
             cmd.add_argument("--account", required=True)
             cmd.add_argument("--month", required=True)
     args = parser.parse_args()
-    read = lambda p: json.loads(Path(p).read_text())
+    read = lambda p: json.loads(Path(p).read_text(encoding="utf-8"))
     config = read(args.config) if hasattr(args, "config") else None
     summary_counts = {}
     if args.command == "normalize":
@@ -534,7 +534,7 @@ def main():
         build_ledger(input_rows, config, args.output)
         from beancount.core import data
         from coverage_gate import needs_review
-        actual = [e for e in validate_ledger_text(args.output.read_text()) if isinstance(e, data.Transaction)]
+        actual = [e for e in validate_ledger_text(args.output.read_text(encoding="utf-8")) if isinstance(e, data.Transaction)]
         summary_counts.update(read_rows=len(input_rows), candidate_included=len(actual),
                               pending=sum("pending" in (e.tags or ()) or any(needs_review(p.account) for p in e.postings) for e in actual))
     elif args.command == "report":
@@ -584,4 +584,6 @@ def cli_entry(action):
 
 if __name__ == "__main__":
     import sys
+    import utf8io
+    utf8io.ensure()
     sys.exit(cli_entry(main))

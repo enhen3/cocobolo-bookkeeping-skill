@@ -12,6 +12,7 @@ import maintain
 ROOT = Path(__file__).resolve().parents[1]
 RED_SUFFIXES = frozenset(".md .txt .html .htm .css .js .py .java .cpp .c .h .php .sh .bat .ps1 .json .xml .sql .ini .cfg .log .db .sqlite .sqlite3 .mdb .accdb .sys".split())
 RED_EXCLUDED = frozenset({
+    ".gitattributes",
     ".github/workflows/verify.yml",
     ".github/ISSUE_TEMPLATE/config.yml",
     ".gitignore",

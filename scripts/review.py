@@ -239,5 +239,7 @@ def main():
 
 
 if __name__ == "__main__":
+    import utf8io
     from ledger import cli_entry
+    utf8io.ensure()
     sys.exit(cli_entry(main))

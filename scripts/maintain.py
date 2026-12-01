@@ -22,7 +22,10 @@ PATTERNS = {
 
 
 def run(*args, capture=True, cwd=ROOT):
-    return subprocess.run(args, cwd=cwd, check=True, text=True,
+    env = os.environ.copy()
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return subprocess.run(args, cwd=cwd, check=True, text=True, env=env,
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
@@ -208,4 +211,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import utf8io
+    utf8io.ensure()
     main()
