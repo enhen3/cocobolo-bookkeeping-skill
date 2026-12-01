@@ -28,7 +28,7 @@ def duplicate_question(*, date: str, amount: str, merchant: str, left: str, righ
 def purpose_question(*, date: str, merchant: str, amount: str, source: str) -> str:
     return (
         f"{date} 付给「{merchant}」{_money(amount)} 元（{source}）。账单只有商户名，看不出用途。这是什么开支？\n"
-        "可选：餐饮、日用、交通、居住、通讯、医疗、教育、人情礼物、娱乐、购物、其他（请用一句话说）。\n"
+        "可选支出：餐饮、居住、购物、日用、人情礼物、交通、娱乐、教育、通讯、医疗；如是收入可选：工资收入、其他收入（请用一句话说）。\n"
         "另外请告诉我：以后再看到同一商户，也按这个分类记，还是只改这一笔？说「以后也这样」我会写成规则。\n"
         + DATA_LINE
     )

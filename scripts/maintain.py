@@ -25,7 +25,7 @@ def run(*args, capture=True, cwd=ROOT):
     env = os.environ.copy()
     env.setdefault("PYTHONUTF8", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
-    return subprocess.run(args, cwd=cwd, check=True, text=True, env=env,
+    return subprocess.run(args, cwd=cwd, check=True, text=True, encoding="utf-8", env=env,
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
@@ -53,7 +53,7 @@ def git_content(spec, root):
 
 
 def manifest_files(root=ROOT):
-    manifest = json.loads((root / "release-files.json").read_text())
+    manifest = json.loads((root / "release-files.json").read_text(encoding="utf-8"))
     paths = manifest["files"]
     if len(paths) != len(set(paths)) or paths != sorted(paths):
         raise ValueError("release allowlist must be unique and sorted")
@@ -64,7 +64,7 @@ def manifest_files(root=ROOT):
 
 def check_files(root=ROOT, deny=()):
     allowed = manifest_files(root)
-    manifest = json.loads((root / "release-files.json").read_text())
+    manifest = json.loads((root / "release-files.json").read_text(encoding="utf-8"))
     issues = []
     for relative in allowed:
         path = root / relative
@@ -133,7 +133,7 @@ def build_review_package(output, root=ROOT, deny=()):
     import io
     output = safe_output(output)
     paths = check_files(root, deny)
-    manifest = json.loads((root / "release-files.json").read_text())
+    manifest = json.loads((root / "release-files.json").read_text(encoding="utf-8"))
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for relative in paths:
@@ -150,7 +150,7 @@ def build_review_package(output, root=ROOT, deny=()):
                 raise ValueError("review package privacy finding: " + name)
     immutable_write(output, raw)
     metadata_path = root / "distribution.json"
-    metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
     receipt = {"schema_version": 1, "private_review_only": metadata.get("repository_visibility") != "public", "sha256": hashlib.sha256(raw).hexdigest(),
                "files": [{"path": p, "sha256": hashlib.sha256((root / p).read_bytes()).hexdigest()} for p in paths]}
     immutable_write(output.with_suffix(".manifest.json"), canonical(receipt))
@@ -189,7 +189,7 @@ def main():
     parser.add_argument("--message", default="maint: update household ledger skill")
     parser.add_argument("--deny-file", type=Path, help="optional private JSON list of forbidden terms; stays outside repository")
     args = parser.parse_args()
-    deny = json.loads(args.deny_file.read_text()) if args.deny_file else []
+    deny = json.loads(args.deny_file.read_text(encoding="utf-8")) if args.deny_file else []
     if not isinstance(deny, list) or any(not isinstance(x, str) for x in deny):
         raise ValueError("deny-file must be a list of strings")
     if args.command == "check":

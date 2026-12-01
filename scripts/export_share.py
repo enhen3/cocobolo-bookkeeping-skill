@@ -108,7 +108,8 @@ def _round(draw, box, radius, fill):
 
 def render_share(view: MonthView) -> Image.Image:
     # Height is settled after a measure pass into an oversized canvas, then cropped.
-    image = Image.new("RGB", (WIDTH * SCALE, 2200 * SCALE), PAGE)
+    est_height = max(2200, 1400 + len(view.expense_categories()) * 45 + len(view.members) * 80)
+    image = Image.new("RGB", (WIDTH * SCALE, est_height * SCALE), PAGE)
     draw = ImageDraw.Draw(image)
     title = _font(32, True)
     body = _font(13)
@@ -170,7 +171,8 @@ def render_share(view: MonthView) -> Image.Image:
     if view.pending:
         txn = view.pending[0]
         _round(draw, (20, y, 370, y + 64), 16, PENDING_BG)
-        text(32, y + 8, "待确认 · 未计入净支出", tiny, PENDING)
+        pending_title = "待确认 · 未计入净支出" if len(view.pending) == 1 else f"待确认 · 未计入净支出（共 {len(view.pending)} 笔）"
+        text(32, y + 8, pending_title, tiny, PENDING)
         text(32, y + 26, f"{txn.date[5:]}  {txn.member}  「{txn.merchant}」  {fmt(txn.amount)} 元", body, INK)
         text(32, y + 44, (txn.note or "用途还没确认") + " · " + txn.source, micro, MUTED)
         y += 76
@@ -231,7 +233,7 @@ def render_share(view: MonthView) -> Image.Image:
     bars = [("收入", view.previous_income or Decimal("0"), view.income),
             ("净支出", view.previous_expense or Decimal("0"), view.expense),
             ("结余", view.previous_surplus() or Decimal("0"), view.surplus)]
-    peak = max((max(a, b) for _n, a, b in bars), default=Decimal("1")) or Decimal("1")
+    peak = max((max(abs(a), abs(b)) for _n, a, b in bars), default=Decimal("1")) or Decimal("1")
     for index, (label, before, current) in enumerate(bars):
         left = 50 + index * 110
         text(left, y + 40, label, tiny, MUTED)
@@ -242,19 +244,23 @@ def render_share(view: MonthView) -> Image.Image:
     draw.rounded_rectangle((78 * SCALE, (y + 131) * SCALE, 84 * SCALE, (y + 137) * SCALE), 2, fill=EXPENSE)
     y += 166
 
-    _round(draw, (20, y, 370, y + 120), 20, PAPER)
-    text(36, y + 14, "成员净支出", section, INK)
     members = view.member_expenses()
+    member_rows = max(1, (len(members) + 1) // 2)
+    member_box_h = 48 + member_rows * 72
+    _round(draw, (20, y, 370, y + member_box_h), 20, PAPER)
+    text(36, y + 14, "成员净支出", section, INK)
     total = sum((amount for _m, amount in members), Decimal("0")) or Decimal("1")
     card_w = 160
-    for index, (member, amount) in enumerate(members[:2]):
-        left = 32 + index * (card_w + 8)
-        _round(draw, (left, y + 40, left + card_w, y + 104), 14, PAGE)
-        text(left + 10, y + 48, member, tiny, MUTED)
-        text(left + 10, y + 66, fmt(amount), metric_font, INK)
+    for index, (member, amount) in enumerate(members):
+        row_idx, col_idx = divmod(index, 2)
+        left = 32 + col_idx * (card_w + 8)
+        top = y + 40 + row_idx * 72
+        _round(draw, (left, top, left + card_w, top + 64), 14, PAGE)
+        text(left + 10, top + 8, member, tiny, MUTED)
+        text(left + 10, top + 26, fmt(amount), metric_font, INK)
         share = amount / total if view.expense else Decimal("0")
-        text(left + 10, y + 88, f"占净支出 {float(share):.1%}", micro, MUTED)
-    y += 136
+        text(left + 10, top + 48, f"占净支出 {float(share):.1%}", micro, MUTED)
+    y += member_box_h + 16
     footer = "手机上看表格里的图可能不全。发给家人请用这张长图或同目录的 PDF。待确认金额没有算进结余。"
     for chunk in _wrap(footer, micro, 350 * SCALE):
         text(20, y, chunk, micro, MUTED)

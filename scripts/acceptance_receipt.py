@@ -28,7 +28,7 @@ def main():
     args = parser.parse_args()
     output = safe_output(args.output)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    distribution = json.loads((ROOT / "distribution.json").read_text())
+    distribution = json.loads((ROOT / "distribution.json").read_text(encoding="utf-8"))
     result = {
         "schema_version": 1, "commit": commit, "synthetic_only": True,
         "private_review_only": distribution.get("repository_visibility") != "public",
@@ -45,7 +45,7 @@ def main():
             "MM1_install_and_run": "No consumer-side access or readback authorized",
             "Windows_native_and_other_python_versions": "Windows is in the CI matrix for Python 3.11-3.13; a real WorkBuddy or Doubao desktop run is still unverified"
         },
-        "license": json.loads((ROOT / "distribution.json").read_text())["license_spdx"], "tag": "not created"
+        "license": distribution["license_spdx"], "tag": "not created"
     }
     try:
         paths = maintain.check()

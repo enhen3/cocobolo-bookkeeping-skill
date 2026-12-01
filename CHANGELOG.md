@@ -9,6 +9,9 @@
 - Next month can read back category, note and status by transaction id. A broken workbook is skipped instead of guessed.
 - Docs for households, a security note, parser contribution steps, and issue templates. CI covers Ubuntu, macOS and Windows on Python 3.11–3.13.
 - Windows runs in UTF-8 mode. Text files stay LF so the pinned source hashes match a Windows checkout.
+- 2026-12-02: Fit all 10 「明细」 columns onto one landscape A4 width at 100% scale (still no `fitToPage`), wrap long merchant/note cells with dynamic row heights, and repeat rows 1–4 via sheet-local `Print_Titles` so headers never bleed onto 「总览」 or 「分类汇总」.
+- 2026-12-02: Remove the 200-row cap on 「明细」 validations/formatting and 「分类汇总」 pending totals, reject duplicate transaction ids on read-back, auto-detect GBK/GB18030 for Alipay/bank CSVs, validate calendar dates and split-column signs, support 3+ household members on the share image, reuse private standalone Python across bootstrap runs, and align prompt categories with the taxonomy.
+- 2026-12-02: Add the `skill-install` zip variant (`scripts/build_distribution.py --variant skill-install`) with `SKILL.md` at archive root, GPL notices preserved, and `tests/` + `.github/` excluded. README now tells ordinary users how to unzip that install package into a folder and import it in WorkBuddy or 豆包工作.
 
 ## 2026-11-05 — Cocobolo branding
 

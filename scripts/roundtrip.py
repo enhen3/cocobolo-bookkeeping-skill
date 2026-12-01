@@ -28,43 +28,50 @@ def read_detail_edits(path) -> dict:
         workbook = load_workbook(path, data_only=False)
     except Exception:
         return _warn("这份表格打不开，已跳过读回，没有猜测你改了什么。")
-    meta = workbook["元数据"] if "元数据" in workbook.sheetnames else None
-    if meta is None:
-        return _warn("表格里没有「元数据」页，结构对不上，已跳过读回。")
-    found = {}
-    for row in range(2, 12):
-        key = meta.cell(row, 1).value
-        if key:
-            found[str(key)] = str(meta.cell(row, 2).value or "")
-    for key, expected in EXPECTED_META.items():
-        if found.get(key) != expected:
-            return _warn("表格结构和这一版月报不一致，已跳过读回，没有按行号猜测。")
-    if "明细" not in workbook.sheetnames:
-        return _warn("找不到「明细」页。如果你改了表名，请改回「明细」后再整理；这一次没有读回。")
-    sheet = workbook["明细"]
-    headers = [sheet.cell(4, col).value for col in range(1, len(DETAIL_HEADERS) + 1)]
-    if headers != DETAIL_HEADERS:
-        return _warn("「明细」的表头被改过，已跳过读回。请不要增删列。")
-    edits = []
-    skipped = []
-    for row in range(5, sheet.max_row + 1):
-        txn_id = sheet.cell(row, 1).value
-        if txn_id is None or str(txn_id).strip() == "":
-            continue
-        txn_id = str(txn_id).strip()
-        category = str(sheet.cell(row, 4).value or "").strip()
-        note = str(sheet.cell(row, 9).value or "").strip()
-        status = str(sheet.cell(row, 10).value or "").strip()
-        if category not in BY_NAME or status not in STATUSES:
-            skipped.append(txn_id)
-            continue
-        edits.append({
-            "id": txn_id,
-            "category": category,
-            "note": note,
-            "status": status,
-            "remember": FUTURE_PHRASE in note,
-        })
+    try:
+        meta = workbook["元数据"] if "元数据" in workbook.sheetnames else None
+        if meta is None:
+            return _warn("表格里没有「元数据」页，结构对不上，已跳过读回。")
+        found = {}
+        for row in range(2, 12):
+            key = meta.cell(row, 1).value
+            if key:
+                found[str(key)] = str(meta.cell(row, 2).value or "")
+        for key, expected in EXPECTED_META.items():
+            if found.get(key) != expected:
+                return _warn("表格结构和这一版月报不一致，已跳过读回，没有按行号猜测。")
+        if "明细" not in workbook.sheetnames:
+            return _warn("找不到「明细」页。如果你改了表名，请改回「明细」后再整理；这一次没有读回。")
+        sheet = workbook["明细"]
+        headers = [sheet.cell(4, col).value for col in range(1, len(DETAIL_HEADERS) + 1)]
+        if headers != DETAIL_HEADERS:
+            return _warn("「明细」的表头被改过，已跳过读回。请不要增删列。")
+        edits = []
+        skipped = []
+        seen_ids = set()
+        for row in range(5, sheet.max_row + 1):
+            txn_id = sheet.cell(row, 1).value
+            if txn_id is None or str(txn_id).strip() == "":
+                continue
+            txn_id = str(txn_id).strip()
+            if txn_id in seen_ids:
+                return _warn("「明细」里有重复的交易编号，已跳过读回，没有猜测你要用哪一行。")
+            seen_ids.add(txn_id)
+            category = str(sheet.cell(row, 4).value or "").strip()
+            note = str(sheet.cell(row, 9).value or "").strip()
+            status = str(sheet.cell(row, 10).value or "").strip()
+            if category not in BY_NAME or status not in STATUSES:
+                skipped.append(txn_id)
+                continue
+            edits.append({
+                "id": txn_id,
+                "category": category,
+                "note": note,
+                "status": status,
+                "remember": FUTURE_PHRASE in note,
+            })
+    finally:
+        workbook.close()
     warning = None
     if skipped:
         warning = "有几行的分类或状态不在列表里，这几行没有读回：" + "、".join(skipped[:8])

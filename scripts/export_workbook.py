@@ -58,6 +58,23 @@ THIN = Border(
 )
 NO_BORDER = Border()
 DETAIL_HEADERS = ["交易编号", "日期", "成员", "分类", "对方", "金额（元）", "方向", "来源", "说明", "状态"]
+DETAIL_WIDTHS = (13.5, 10.5, 7.5, 10.5, 18.0, 11.5, 9.5, 10.5, 22.0, 9.0)
+
+
+def _wrapped_lines(text: str, col_width: float) -> int:
+    if not text:
+        return 1
+    usable = max(col_width - 1.5, 4.0)
+    total = 0
+    for segment in str(text).splitlines() or [""]:
+        units = sum(1.8 if ord(ch) > 127 else 0.9 for ch in segment)
+        total += max(1, int((units - 0.01) // usable) + 1) if units > 0 else 1
+    return max(1, total)
+
+
+def _detail_row_height(merchant: str, note: str) -> int:
+    lines = max(_wrapped_lines(merchant, DETAIL_WIDTHS[4]), _wrapped_lines(note, DETAIL_WIDTHS[8]))
+    return 18 if lines <= 1 else max(18, lines * 14 + 4)
 
 
 def font(size=11, bold=False, color=INK):
@@ -464,7 +481,7 @@ def build_workbook(view: MonthView) -> Workbook:
         cell = detail.cell(4, index, header)
         cell.font = font(9, True, "FFFFFF")
         cell.fill = fill(HEADER)
-        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     detail.row_dimensions[4].height = 20
     first = 5
     ordered = sorted(view.transactions, key=lambda txn: (txn.date, txn.txn_id))
@@ -478,33 +495,36 @@ def build_workbook(view: MonthView) -> Workbook:
             cell.font = font(9, color=INK if col != 1 else MUTED)
             cell.fill = fill(bg)
             cell.border = THIN
-            cell.alignment = Alignment(vertical="center")
+            cell.alignment = Alignment(vertical="center", wrap_text=(col in (5, 9)))
         detail.cell(row, 6).number_format = "#,##0.00"
-        detail.row_dimensions[row].height = 18
+        detail.row_dimensions[row].height = _detail_row_height(txn.merchant, txn.note)
     last = first + len(ordered) - 1 if ordered else first
+    range_end = max(200, last + 50)
     if ordered:
         table = Table(displayName="Details", ref=f"A4:J{last}")
         table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=False, showColumnStripes=False)
         detail.add_table(table)
     detail.freeze_panes = "A5"
-    for formula, target in (("=分类列表", f"D{first}:D200"), ("=成员列表", f"C{first}:C200"), ("=状态列表", f"J{first}:J200")):
+    for formula, target in (("=分类列表", f"D{first}:D{range_end}"), ("=成员列表", f"C{first}:C{range_end}"), ("=状态列表", f"J{first}:J{range_end}")):
         check = DataValidation(type="list", formula1=formula, allow_blank=False, showDropDown=False)
         check.showErrorMessage = True
         check.error = "请从列表中选择。"
         check.errorTitle = "不在列表中"
         check.add(target)
         detail.add_data_validation(check)
-    detail.conditional_formatting.add(f"A{first}:J200", FormulaRule(formula=[f'$J{first}="待确认"'], fill=fill(PENDING_BG), font=font(9, color=INK)))
-    detail.conditional_formatting.add(f"F{first}:F200", FormulaRule(formula=[f'$G{first}="收入"'], font=font(9, color=INCOME)))
-    detail.conditional_formatting.add(f"F{first}:F200", FormulaRule(formula=[f'$G{first}="退款冲减"'], font=font(9, color=REFUND)))
-    detail.conditional_formatting.add(f"F{first}:F200", FormulaRule(formula=[f'$G{first}="支出"'], font=font(9, color=EXPENSE)))
-    detail.conditional_formatting.add(f"J{first}:J200", FormulaRule(formula=[f'$J{first}="待确认"'], font=font(9, True, PENDING), fill=fill(PENDING_BG)))
-    for index, width in enumerate([16, 12, 8, 12, 22, 12, 11, 14, 28, 10], 1):
+    detail.conditional_formatting.add(f"A{first}:J{range_end}", FormulaRule(formula=[f'$J{first}="待确认"'], fill=fill(PENDING_BG), font=font(9, color=INK)))
+    detail.conditional_formatting.add(f"F{first}:F{range_end}", FormulaRule(formula=[f'$G{first}="收入"'], font=font(9, color=INCOME)))
+    detail.conditional_formatting.add(f"F{first}:F{range_end}", FormulaRule(formula=[f'$G{first}="退款冲减"'], font=font(9, color=REFUND)))
+    detail.conditional_formatting.add(f"F{first}:F{range_end}", FormulaRule(formula=[f'$G{first}="支出"'], font=font(9, color=EXPENSE)))
+    detail.conditional_formatting.add(f"J{first}:J{range_end}", FormulaRule(formula=[f'$J{first}="待确认"'], font=font(9, True, PENDING), fill=fill(PENDING_BG)))
+    for index, width in enumerate(DETAIL_WIDTHS, 1):
         detail.column_dimensions[get_column_letter(index)].width = width
     detail.page_setup.orientation = "landscape"
     detail.page_setup.paperSize = detail.PAPERSIZE_A4
     detail.page_setup.horizontalCentered = True
-    detail.page_margins = PageMargins(left=0.35, right=0.35, top=0.4, bottom=0.35)
+    detail.print_options.horizontalCentered = True
+    detail.page_margins = PageMargins(left=0.30, right=0.30, top=0.35, bottom=0.30, header=0, footer=0)
+    detail.print_title_rows = "1:4"
     detail.print_area = f"A1:J{last}"
     _disable_fit(detail)
 
@@ -595,7 +615,7 @@ def build_workbook(view: MonthView) -> Workbook:
     summary.cell(end + 4, 4).font = font(10, True, SURPLUS)
     summary.cell(end + 4, 4).fill = fill(SURPLUS_BG)
     sm_fill(end + 6, 1, end + 6, 3, PENDING_BG, font(9, color=PENDING), "待确认金额（未计入上方合计）")
-    summary.cell(end + 6, 4, '=SUMIF(明细!J5:J200,"待确认",明细!F5:F200)').number_format = "#,##0.00"
+    summary.cell(end + 6, 4, '=SUMIF(明细!J:J,"待确认",明细!F:F)').number_format = "#,##0.00"
     summary.cell(end + 6, 4).font = font(9, color=PENDING)
     summary.cell(end + 6, 4).fill = fill(PENDING_BG)
     for index, width in enumerate([5, 14, 10, 16, 14, 12, 16, 14], 1):
@@ -603,7 +623,9 @@ def build_workbook(view: MonthView) -> Workbook:
     summary.freeze_panes = "A5"
     summary.page_setup.orientation = "landscape"
     summary.page_setup.paperSize = summary.PAPERSIZE_A4
-    summary.page_margins = PageMargins(left=0.4, right=0.4, top=0.4, bottom=0.35)
+    summary.page_setup.horizontalCentered = True
+    summary.print_options.horizontalCentered = True
+    summary.page_margins = PageMargins(left=0.4, right=0.4, top=0.4, bottom=0.35, header=0, footer=0)
     summary.print_area = f"A1:H{end + 6}"
     _disable_fit(summary)
     wb._sheets = [ws, detail, summary, cats, hs, meta]

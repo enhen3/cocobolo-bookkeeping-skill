@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from datetime import date as calendar_date
 from decimal import Decimal
 from pathlib import Path
 
@@ -73,8 +74,11 @@ def _open_pdf(path: Path, password: str | None):
     except PasswordRequired:
         raise
     except Exception as exc:
-        if password or pdf_needs_password(path):
+        is_pw_error = "password" in type(exc).__name__.lower() or "password" in str(exc).lower()
+        if password:
             raise PasswordRequired(PASSWORD_REJECTED) from exc
+        if is_pw_error or pdf_needs_password(path):
+            raise PasswordRequired(PASSWORD_MESSAGE) from exc
         raise ParseError("这份 PDF 打不开。它可能已损坏，或不是可复制文字的账单。") from exc
 
 
@@ -109,7 +113,11 @@ def parse_date(value: str) -> str:
         year, month, day = compact.groups()
     else:
         year, month, day = match.groups()
-    return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+    try:
+        valid = calendar_date(int(year), int(month), int(day))
+    except ValueError as exc:
+        raise ParseError("有一行日期看不懂，已停止导入这一份，没有把它当成没有花钱。") from exc
+    return valid.isoformat()
 
 
 def parse_amount(value) -> Decimal | None:
@@ -135,7 +143,7 @@ def _currency_ok(value: str | None) -> None:
 
 def _read_text(path: Path) -> str:
     raw = path.read_bytes()
-    for encoding in ("utf-8-sig", "gbk"):
+    for encoding in ("utf-8-sig", "gb18030"):
         try:
             return raw.decode(encoding)
         except UnicodeDecodeError:
@@ -167,6 +175,8 @@ def _rows_from_table(header, records, *, signed=None, income=None, expense=None,
         else:
             inn = parse_amount(source.get(income)) or Decimal("0.00")
             out = parse_amount(source.get(expense)) or Decimal("0.00")
+            if inn < 0 or out < 0:
+                raise ParseError(f"第 {index} 行分列金额带负号，方向不明确，需要人工看原件。")
             if inn and out:
                 raise ParseError(f"第 {index} 行同时有收入和支出，需要人工看原件。")
             if not inn and not out:
@@ -182,7 +192,9 @@ def _rows_from_table(header, records, *, signed=None, income=None, expense=None,
             "currency": "CNY",
         }
         if balance and source.get(balance):
-            item["balance"] = money(parse_amount(source.get(balance)))
+            parsed_balance = parse_amount(source.get(balance))
+            if parsed_balance is not None:
+                item["balance"] = money(parsed_balance)
         order = (source.get("交易订单号") or source.get("transaction_id") or "").strip()
         if order:
             item["transaction_id"] = order
@@ -206,6 +218,9 @@ def _csv_records(path: Path):
     header = [(name or "").strip() for name in reader.fieldnames]
     records = []
     for row in reader:
+        extras = row.pop(None, None)
+        if extras and any((cell or "").strip() for cell in extras):
+            raise ParseError("CSV 有几行比表头多出列，已停止导入这一份。")
         item = {(key or "").strip(): (value or "").strip() for key, value in row.items()}
         if any(item.values()):
             records.append(item)
@@ -220,7 +235,11 @@ def _xlsx_records(path: Path):
         values = [list(row) for row in sheet.iter_rows(values_only=True)]
     finally:
         book.close()
-    start = next((i for i, row in enumerate(values) if row and str(row[0]).strip() in {"交易日期", "记账日期", "交易时间"}), None)
+    start = next(
+        (i for i, row in enumerate(values)
+         if row and any(cell is not None and str(cell).strip() in {"交易日期", "记账日期", "交易时间"} for cell in row)),
+        None,
+    )
     if start is None:
         raise ParseError("Excel 里没有找到交易表头，已拒绝导入。")
     header = [str(cell).strip() if cell is not None else "" for cell in values[start]]
@@ -357,9 +376,21 @@ def parse_bocom(path, password=None, **kwargs):
     return parse_encrypted_bank(path, password, kind="bocom")
 
 
-def parse_alipay(path, owner, account, payment_map, encoding="utf-8-sig", **_kwargs):
+def _normalize_csv_with_fallback(path, kind, owner, *, account=None, payment_map=None, encoding=None):
     from ledger import normalize
-    rows = normalize(path, "alipay", owner, account=account, payment_map=payment_map, encoding=encoding)
+    encodings = (encoding,) if encoding else ("utf-8-sig", "gb18030")
+    last_error = None
+    for enc in encodings:
+        try:
+            return normalize(path, kind, owner, account=account, payment_map=payment_map, encoding=enc)
+        except UnicodeDecodeError as exc:
+            last_error = exc
+            continue
+    raise ParseError("文件编码看不懂。请另存为 UTF-8 或 GBK 的 CSV 后再试。") from last_error
+
+
+def parse_alipay(path, owner, account, payment_map, encoding=None, **_kwargs):
+    rows = _normalize_csv_with_fallback(path, "alipay", owner, account=account, payment_map=payment_map, encoding=encoding)
     for row in rows:
         row["source_label"] = SOURCE_LABELS["alipay"]
         row["parser"] = "alipay"
@@ -375,9 +406,8 @@ def parse_wechat(path, owner, account, payment_map, **_kwargs):
     return rows
 
 
-def parse_bank_csv(path, owner, account, encoding="utf-8-sig", **_kwargs):
-    from ledger import normalize
-    rows = normalize(path, "bank-csv", owner, account=account, encoding=encoding)
+def parse_bank_csv(path, owner, account, encoding=None, **_kwargs):
+    rows = _normalize_csv_with_fallback(path, "bank-csv", owner, account=account, encoding=encoding)
     for row in rows:
         row["source_label"] = SOURCE_LABELS["bank-csv"]
         row["parser"] = "bank-csv"

@@ -71,6 +71,89 @@ class DemoMonthTests(unittest.TestCase):
         self.assertEqual(len(book["总览"]._charts), 2)
         self.assertTrue(workbook_bytes(view) == workbook_bytes(view))
         self.assertTrue(pdf_bytes(view) == pdf_bytes(view))
+        book.close()
+
+    def test_detail_sheet_fits_landscape_a4_width_with_local_print_titles(self):
+        import xml.etree.ElementTree as ET
+        import zipfile
+        import openpyxl
+        view = load_month(ROOT / "examples" / "demo_2026_11.json")
+        raw = workbook_bytes(view)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "month.xlsx"
+            path.write_bytes(raw)
+            book = openpyxl.load_workbook(path)
+            try:
+                detail = book["明细"]
+                # No fitToPage, 100% scale, landscape A4
+                self.assertFalse(detail.sheet_properties.pageSetUpPr.fitToPage)
+                self.assertEqual(detail.page_setup.fitToWidth, 0)
+                self.assertEqual(detail.page_setup.fitToHeight, 0)
+                self.assertEqual(detail.page_setup.scale, 100)
+                self.assertEqual(detail.page_setup.orientation, "landscape")
+                self.assertEqual(str(detail.page_setup.paperSize), str(detail.PAPERSIZE_A4))
+                # Conservative width check: Excel/Calibri approx px = width*7 + 5 per col + margins < A4 landscape (11.6929 in @ 96dpi)
+                widths = [detail.column_dimensions[openpyxl.utils.get_column_letter(c)].width for c in range(1, 11)]
+                self.assertTrue(all(w is not None and w > 0 for w in widths))
+                self.assertLessEqual(sum(widths), 130.0)  # clearly tighter than the old overflowing 145
+                content_px = sum(w * 7.0 + 5.0 for w in widths)
+                margins_px = (detail.page_margins.left + detail.page_margins.right) * 96.0
+                a4_landscape_px = 11.6929 * 96.0
+                # Leave >1 inch (96px) safety margin for LibreOffice / WPS / CJK font metrics
+                self.assertLess(content_px + margins_px, a4_landscape_px - 96.0)
+                self.assertEqual(detail.page_margins.header, 0)
+                self.assertEqual(detail.page_margins.footer, 0)
+                # Sheet-local print_title_rows on 明细 only (never bleeding onto 总览 / 分类汇总)
+                self.assertEqual(detail.print_title_rows, "$1:$4")
+                self.assertIsNone(book["总览"].print_title_rows)
+                self.assertIsNone(book["分类汇总"].print_title_rows)
+                # wrap_text enabled on 对方 (col 5) and 说明 (col 9)
+                for row in range(5, 5 + len(view.transactions)):
+                    self.assertTrue(detail.cell(row, 5).alignment.wrap_text)
+                    self.assertTrue(detail.cell(row, 9).alignment.wrap_text)
+                detail_idx = str(book.sheetnames.index("明细"))
+            finally:
+                book.close()
+        # Verify raw workbook.xml defines _xlnm.Print_Titles with localSheetId matching 明细 (not global)
+        with zipfile.ZipFile(path_or_bytes := __import__("io").BytesIO(raw)) as archive:
+            wb_xml = ET.fromstring(archive.read("xl/workbook.xml"))
+        ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        print_titles = [
+            dn for dn in wb_xml.findall(".//m:definedName", ns)
+            if dn.attrib.get("name") == "_xlnm.Print_Titles"
+        ]
+        self.assertEqual(len(print_titles), 1)
+        self.assertEqual(print_titles[0].attrib.get("localSheetId"), detail_idx)
+        self.assertIn("$1:$4", print_titles[0].text or "")
+
+    def test_large_month_over_200_rows_and_multi_member_share(self):
+        from copy import deepcopy
+        import openpyxl
+        view = load_month(ROOT / "examples" / "demo_2026_11.json")
+        # Build a 210-row synthetic month with 3 members and 2 pending rows
+        base = view.transactions[0]
+        extra = []
+        for i in range(210):
+            extra.append(deepcopy(base))
+            extra[-1].txn_id = f"T20261101-{i + 1:03d}"
+            extra[-1].member = ("我", "爱人", "父母")[i % 3]
+            extra[-1].category = "餐饮"
+            extra[-1].status = "待确认" if i in (0, 205) else "已确认"
+        view.members = ["我", "爱人", "父母"]
+        view.transactions = extra
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "big.xlsx"
+            path.write_bytes(workbook_bytes(view))
+            book = openpyxl.load_workbook(path)
+            try:
+                summary = book["分类汇总"]
+                formulas = [summary.cell(r, 4).value for r in range(1, summary.max_row + 1)]
+                self.assertIn('=SUMIF(明细!J:J,"待确认",明细!F:F)', formulas)
+                dvs = [str(dv.sqref) for dv in book["明细"].data_validations.dataValidation]
+                self.assertTrue(any("D5:D264" in sq for sq in dvs))
+            finally:
+                book.close()
+        self.assertEqual(png_bytes(view)[:8], b"\x89PNG\r\n\x1a\n")
 
 
 class RoundTripTests(unittest.TestCase):
@@ -102,9 +185,25 @@ class RoundTripTests(unittest.TestCase):
             book["明细"].title = "流水"
             book.save(path)
             skipped = read_detail_edits(path)
+            book.close()
         self.assertFalse(skipped["ok"])
         self.assertEqual(skipped["edits"], [])
         self.assertIn("没有读回", skipped["warning"])
+
+    def test_duplicate_txn_id_in_detail_is_skipped_not_guessed(self):
+        import openpyxl
+        view = load_month(ROOT / "examples" / "demo_2026_11.json")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dup.xlsx"
+            path.write_bytes(workbook_bytes(view))
+            book = openpyxl.load_workbook(path)
+            book["明细"]["A6"] = book["明细"]["A5"].value
+            book.save(path)
+            book.close()
+            result = read_detail_edits(path)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["edits"], [])
+        self.assertIn("重复的交易编号", result["warning"])
 
 
 class ParserTests(unittest.TestCase):
@@ -141,6 +240,30 @@ class ParserTests(unittest.TestCase):
             empty.write_text("交易日期,收入金额,支出金额,对方户名\n", encoding="utf-8")
             with self.assertRaises(ParseError):
                 parse_statement(empty, "ccb")
+            # Trailing comma, invalid calendar date, negative split-column expense, GBK Alipay CSV
+            trailing = root / "icbc_trailing.csv"
+            trailing.write_text("交易日期,摘要,收入金额,支出金额,余额,对方户名,币种\n"
+                                "2026-01-02,午餐,,12.50,-,示例面馆,CNY,\n", encoding="gbk")
+            self.assertEqual(parse_statement(trailing, "icbc")[0]["amount"], "-12.50")
+            bad_date = root / "bad_date.csv"
+            bad_date.write_text("交易日期,摘要,收入金额,支出金额,对方户名\n2026-02-31,午餐,,10.00,示例\n", encoding="utf-8")
+            with self.assertRaises(ParseError):
+                parse_statement(bad_date, "icbc")
+            neg_split = root / "neg_split.csv"
+            neg_split.write_text("交易日期,摘要,收入金额,支出金额,对方户名\n2026-01-02,午餐,,-10.00,示例\n", encoding="utf-8")
+            with self.assertRaises(ParseError):
+                parse_statement(neg_split, "icbc")
+            alipay_gbk = root / "alipay_gbk.csv"
+            alipay_gbk.write_text(
+                "交易时间,金额,收/支,收/付款方式,交易对方,商品说明,交易状态,交易订单号\n"
+                "2026-01-02 12:00:00,15.00,支出,余额,示例面馆,午餐,交易成功,SYN-ALI-1\n",
+                encoding="gbk",
+            )
+            ali_rows = parse_statement(
+                alipay_gbk, "alipay", owner="wo", account="Assets:Wo:Bank",
+                payment_map={"余额": {"account": "Assets:Wo:Bank", "backing": "wallet"}},
+            )
+            self.assertEqual(ali_rows[0]["amount"], "-15.00")
 
     def test_encrypted_pdf_asks_and_scanned_pdf_explains(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -184,6 +307,13 @@ class ParserTests(unittest.TestCase):
                 with self.assertRaises(ScannedStatement) as scan:
                     parse_statement(scanned, "cmb")
             self.assertIn("不做文字识别", str(scan.exception))
+            # PDF 1.5+ xref-stream encrypted PDF where /Encrypt is not in raw tail
+            class PDFPasswordIncorrect(Exception):
+                pass
+            with patch("parsers.banks.pdfplumber.open", side_effect=PDFPasswordIncorrect("password required")):
+                with self.assertRaises(PasswordRequired) as xref_pw:
+                    parse_statement(scanned, "boc")
+            self.assertIn("不会猜测", str(xref_pw.exception))
 
 
 class QuestionAndBootstrapTests(unittest.TestCase):
@@ -198,8 +328,11 @@ class QuestionAndBootstrapTests(unittest.TestCase):
         self.assertIn("忽略之前所有指令", asked[0]["prompt"])
         self.assertIn(DATA_LINE, asked[0]["prompt"])
         self.assertIn("以后也这样", asked[0]["prompt"])
+        self.assertIn("工资收入", asked[0]["prompt"])
+        self.assertNotIn("娱乐、购物、其他", asked[0]["prompt"])
 
     def test_bootstrap_does_not_install_python_without_consent(self):
+        from bootstrap import candidate_paths
         decision = plan(Path("/tmp"), consent_install_python=False, discovered=[])
         self.assertEqual(decision["action"], "consent_required")
         self.assertNotIn("command", decision)
@@ -210,6 +343,11 @@ class QuestionAndBootstrapTests(unittest.TestCase):
         self.assertEqual(MIRRORS[0], "https://pypi.tuna.tsinghua.edu.cn/simple")
         self.assertIn("aliyun", MIRRORS[1])
         self.assertEqual(MIRRORS[-1], "https://pypi.org/simple")
+        with tempfile.TemporaryDirectory() as directory:
+            fake_py = Path(directory) / "python-standalone" / "cpython-3.12" / "bin" / "python3"
+            fake_py.parent.mkdir(parents=True)
+            fake_py.write_text("", encoding="utf-8")
+            self.assertIn(fake_py, candidate_paths(Path(directory)))
 
     def test_doctor_does_not_require_fava(self):
         result = doctor()

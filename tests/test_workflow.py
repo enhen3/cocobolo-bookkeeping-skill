@@ -168,15 +168,15 @@ class WorkflowTests(unittest.TestCase):
 
 class SkillContractTests(unittest.TestCase):
     def test_skill_structure_and_critical_rules(self):
-        text = (ROOT / "SKILL.md").read_text()
+        text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         for required in ("name: household-ledger-skill", "Use when", "PRIVATE_SYNC", "同一任务", "私有", "git", "pending", "complete", "scripts/ledger.py"):
             self.assertIn(required, text)
 
     def test_all_local_markdown_links_resolve(self):
         import re
-        allowed = json.loads((ROOT / "release-files.json").read_text())["files"]
+        allowed = json.loads((ROOT / "release-files.json").read_text(encoding="utf-8"))["files"]
         for p in (ROOT / name for name in allowed if name.endswith(".md")):
-            for target in re.findall(r'\]\(([^)]+)\)', p.read_text()):
+            for target in re.findall(r'\]\(([^)]+)\)', p.read_text(encoding="utf-8")):
                 if "://" not in target and not target.startswith("#"):
                     self.assertTrue((p.parent / target.split("#")[0]).exists(), (p.name, target))
 

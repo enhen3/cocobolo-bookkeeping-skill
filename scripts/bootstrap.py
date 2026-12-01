@@ -41,13 +41,18 @@ def _version_tuple(text: str):
     return tuple(parts[:3])
 
 
-def candidate_paths() -> list[Path]:
+def candidate_paths(data_dir: Path | None = None) -> list[Path]:
     """Host interpreters worth trying. The skill does not bundle Python."""
     home = Path.home()
     found = []
     env = os.environ.get("HOUSEHOLD_LEDGER_PYTHON")
     if env:
         found.append(Path(env))
+    if data_dir is not None:
+        standalone = Path(data_dir) / "python-standalone"
+        if standalone.is_dir():
+            matches = sorted(standalone.glob("**/python3")) + sorted(standalone.glob("**/python.exe"))
+            found.extend(path for path in matches if "site-packages" not in str(path))
     workbuddy = home / ".workbuddy" / "binaries" / "python"
     if workbuddy.is_dir():
         found.extend(sorted(workbuddy.glob("versions/*/python.exe")))
@@ -55,12 +60,14 @@ def candidate_paths() -> list[Path]:
         found.extend(sorted(workbuddy.glob("envs/*/bin/python3")))
         found.extend(sorted(workbuddy.glob("envs/*/Scripts/python.exe")))
     dsh = Path(os.environ.get("DSH_HOME") or (home / ".dsh"))
-    found.extend(sorted(dsh.glob("dsh-runtimes/*/bin/python3")))
+    if dsh.is_dir():
+        found.extend(sorted(dsh.glob("dsh-runtimes/*/bin/python3")))
     kimi = home / "Library" / "Application Support" / "kimi-desktop"
-    found.extend(sorted(kimi.glob("**/python*/bin/python3")))
+    if kimi.is_dir():
+        found.extend(sorted(kimi.glob("**/python*/bin/python3")))
     appdata = os.environ.get("APPDATA")
-    if appdata:
-        found.extend(sorted(Path(appdata).glob("kimi-desktop/**/python.exe")))
+    if appdata and (Path(appdata) / "kimi-desktop").is_dir():
+        found.extend(sorted((Path(appdata) / "kimi-desktop").glob("**/python.exe")))
     found.append(Path(sys.executable))
     for name in ("python3.13", "python3.12", "python3.11", "python3", "python"):
         located = shutil.which(name)
@@ -83,11 +90,11 @@ def pip_command(python: Path, requirements: Path, index_url: str) -> list[str]:
     ]
 
 
-def discover(run=None) -> list[dict]:
+def discover(run=None, *, data_dir: Path | None = None) -> list[dict]:
     """Return usable interpreters. `run` is injectable for tests."""
     runner = run or _probe
     ready = []
-    for path in candidate_paths():
+    for path in candidate_paths(data_dir=data_dir):
         if not path.exists():
             continue
         version = runner(path)
@@ -99,6 +106,8 @@ def discover(run=None) -> list[dict]:
 
 def _origin(path: Path) -> str:
     text = str(path).replace("\\", "/").lower()
+    if "python-standalone" in text:
+        return "standalone"
     if ".workbuddy" in text:
         return "workbuddy"
     if "/.dsh/" in text or text.endswith("/.dsh"):
@@ -132,7 +141,7 @@ def venv_python(venv: Path) -> Path:
 
 def plan(data_dir: Path, *, consent_install_python: bool = False, discovered=None) -> dict:
     """Decide what to do. This function does not install anything."""
-    found = discover() if discovered is None else list(discovered)
+    found = discover(data_dir=Path(data_dir)) if discovered is None else list(discovered)
     venv = Path(data_dir) / ".skill-venv"
     if found:
         return {
@@ -189,7 +198,10 @@ def ensure(data_dir: Path, requirements: Path, *, consent_install_python: bool =
         return decision
     runner = run or _run
     if decision["action"] == "install_python":
-        python = _install_standalone(Path(decision["install_dir"]), runner)
+        try:
+            python = _install_standalone(Path(decision["install_dir"]), runner)
+        except RuntimeError as exc:
+            return {"action": "failed", "message": str(exc)}
         decision["python"] = str(python)
         decision["version"] = _probe(python)
     else:
