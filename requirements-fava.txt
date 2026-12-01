@@ -1,0 +1,2 @@
+# Optional advanced ledger viewer. Not installed by bootstrap or required by doctor.
+fava==1.30.16

@@ -7,9 +7,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-14]
-        python: ['3.11', '3.12']
+        os: [ubuntu-24.04, macos-14, windows-2022]
+        python: ['3.11', '3.12', '3.13']
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,12 +23,15 @@ jobs:
       - name: Install in isolated environment
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install --disable-pip-version-check -r requirements.txt
-          .venv/bin/python scripts/review.py doctor
-          .venv/bin/python -c 'import platform; print(platform.platform()); print(platform.machine())'
-          .venv/bin/python -m pip freeze
+          if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          "$PY" -m pip install --disable-pip-version-check --only-binary=:all: -r requirements.txt
+          "$PY" scripts/review.py doctor
+          "$PY" -c 'import platform; print(platform.platform()); print(platform.machine())'
+          "$PY" -m pip freeze
       - name: Synthetic regression and first run
-        run: .venv/bin/python scripts/acceptance_receipt.py --output "$RUNNER_TEMP/household-acceptance"
+        run: |
+          if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          "$PY" scripts/acceptance_receipt.py --output "$RUNNER_TEMP/household-acceptance"
       - name: Retain private exact-commit evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -34,3 +40,15 @@ jobs:
           path: ${{ runner.temp }}/household-acceptance/
           if-no-files-found: warn
           retention-days: 14
+  optional-fava:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Optional viewer regressions
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check --only-binary=:all: -r requirements.txt -r requirements-fava.txt
+          .venv/bin/python -m unittest tests.test_visualization -v

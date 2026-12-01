@@ -191,14 +191,21 @@ def approve(review_path, decisions_path, output, *, rules_dir=None):
 
 
 def doctor():
+    """Default readiness is the household report stack. Fava is an advanced extra."""
+    required = ("beancount", "pdfplumber", "openpyxl", "pillow")
+    optional = ("fava",)
     dependencies = {}
-    for name in ("beancount", "pdfplumber", "openpyxl", "fava"):
+    for name in required + optional:
         try:
             dependencies[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             dependencies[name] = None
     return {"python": sys.version.split()[0], "python_supported": sys.version_info >= (3, 11),
-            "dependencies": dependencies, "ready": sys.version_info >= (3, 11) and all(dependencies.values())}
+            "dependencies": dependencies,
+            "required": list(required),
+            "optional_missing": [name for name in optional if not dependencies[name]],
+            "fava_optional": True,
+            "ready": sys.version_info >= (3, 11) and all(dependencies[name] for name in required)}
 
 
 def main():

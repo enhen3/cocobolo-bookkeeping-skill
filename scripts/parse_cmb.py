@@ -30,11 +30,11 @@ SKIP = ("记账日期", "Transaction", "Date Currency", "招商银行交易流�
         "Amount", "第", "页", "Page")
 
 
-def parse(pdf_path):
+def parse(pdf_path, password=None):
     if pdfplumber is None:
         raise ImportError("pdfplumber is required")
     rows = []
-    with pdfplumber.open(pdf_path) as pdf:
+    with pdfplumber.open(pdf_path, password=password) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
             lines = (page.extract_text() or "").splitlines()
             if not lines:

@@ -1,0 +1,610 @@
+"""Family monthly workbook. Visual layout follows the approved v3 sample.
+
+Overview numbers are written by the skill. The detail sheet is the only place
+a person should edit, and only category, note and status. Summary formulas
+read that sheet. Nothing uses fitToPage: scaling the page clips charts.
+"""
+from __future__ import annotations
+
+import io
+import re
+import zipfile
+from datetime import datetime
+from decimal import Decimal
+
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, DoughnutChart, Reference
+from openpyxl.chart.data_source import AxDataSource, NumData, NumDataSource, NumRef, NumVal, StrData, StrRef, StrVal
+from openpyxl.chart.layout import Layout, ManualLayout
+from openpyxl.chart.legend import Legend
+from openpyxl.chart.series import DataPoint, SeriesLabel
+from openpyxl.chart.shapes import GraphicalProperties
+from openpyxl.drawing.line import LineProperties
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
+from openpyxl.formatting.rule import DataBarRule, FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.page import PageMargins
+from openpyxl.worksheet.table import Table, TableStyleInfo
+
+from month_view import MonthView, compared, fmt
+from taxonomy import CATEGORIES, EXPENSE_NAMES, INCOME_NAMES, STATUSES, color, emoji, kind
+
+PAGE = "F6F1EA"
+PAPER = "FFFCF7"
+INK = "1C1917"
+MUTED = "6B6560"
+LINE = "E8E2DA"
+INCOME = "2F6F54"
+INCOME_BG = "E7F3EC"
+EXPENSE = "C45C3E"
+EXPENSE_BG = "FBECEA"
+SURPLUS = "1F6B6B"
+SURPLUS_BG = "E5F3F2"
+PENDING = "9A6700"
+PENDING_BG = "FBF0D9"
+HEADER = "3A3530"
+CHIP = "F3EDE4"
+OCT_COL = "B8A99A"
+NOV_COL = "C45C3E"
+FONT_NAME = "Noto Sans CJK SC"
+REFUND = "3730A3"
+
+THIN = Border(
+    left=Side(style="thin", color=LINE), right=Side(style="thin", color=LINE),
+    top=Side(style="thin", color=LINE), bottom=Side(style="thin", color=LINE),
+)
+NO_BORDER = Border()
+DETAIL_HEADERS = ["交易编号", "日期", "成员", "分类", "对方", "金额（元）", "方向", "来源", "说明", "状态"]
+
+
+def font(size=11, bold=False, color=INK):
+    return Font(name=FONT_NAME, size=size, bold=bold, color=color)
+
+
+def fill(hex_color: str) -> PatternFill:
+    return PatternFill("solid", fgColor=hex_color)
+
+
+def paint(ws, rows, cols, color=PAGE):
+    body = font(11)
+    painted = fill(color)
+    for row in range(1, rows + 1):
+        for col in range(1, cols + 1):
+            cell = ws.cell(row, col)
+            cell.fill = painted
+            cell.font = body
+            cell.border = NO_BORDER
+
+
+def _str_cats(formula, values):
+    cache = StrData(ptCount=len(values))
+    cache.pt = [StrVal(idx=i, v=str(v)) for i, v in enumerate(values)]
+    return AxDataSource(strRef=StrRef(f=formula, strCache=cache))
+
+
+def _num_vals(formula, values):
+    cache = NumData(ptCount=len(values))
+    cache.pt = [NumVal(idx=i, v=str(v)) for i, v in enumerate(values)]
+    return NumDataSource(numRef=NumRef(f=formula, numCache=cache))
+
+
+def no_line() -> GraphicalProperties:
+    return GraphicalProperties(ln=LineProperties(noFill=True))
+
+
+def _disable_fit(ws):
+    ws.page_setup.fitToPage = False
+    ws.page_setup.fitToWidth = 0
+    ws.page_setup.fitToHeight = 0
+    ws.page_setup.scale = 100
+    ws.sheet_properties.pageSetUpPr.fitToPage = False
+
+
+def _direction_formula(row: int) -> str:
+    checks = ",".join(f'D{row}="{name}"' for name in INCOME_NAMES)
+    return f'=IF(OR({checks}),"收入",IF(F{row}<0,"退款冲减","支出"))'
+
+
+def workbook_bytes(view: MonthView) -> bytes:
+    raw = io.BytesIO()
+    build_workbook(view).save(raw)
+    source = zipfile.ZipFile(io.BytesIO(raw.getvalue()))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for info in source.infolist():
+            payload = source.read(info.filename)
+            if info.filename == "docProps/core.xml":
+                payload = re.sub(
+                    br"<dcterms:modified[^>]*>[^<]*</dcterms:modified>",
+                    b'<dcterms:modified xsi:type="dcterms:W3CDTF">2001-01-01T00:00:00Z</dcterms:modified>',
+                    payload,
+                )
+            replaced = zipfile.ZipInfo(info.filename, date_time=(2001, 1, 1, 0, 0, 0))
+            replaced.compress_type = zipfile.ZIP_DEFLATED
+            replaced.external_attr = info.external_attr
+            archive.writestr(replaced, payload)
+    return out.getvalue()
+
+
+def build_workbook(view: MonthView) -> Workbook:
+    wb = Workbook()
+    fixed = datetime(2001, 1, 1, 0, 0, 0)
+    wb.properties.created = fixed
+    wb.properties.modified = fixed
+    wb.properties.title = view.title + "家庭月报"
+
+    cats = wb.active
+    cats.title = "分类"
+    cats["A1"], cats["B1"], cats["C1"], cats["E1"], cats["G1"] = "分类", "图标", "类型", "成员", "状态"
+    for index, (name, icon, flow, _account, _color) in enumerate(CATEGORIES, 2):
+        cats.cell(index, 1, name)
+        cats.cell(index, 2, icon)
+        cats.cell(index, 3, "收入" if flow == "income" else "支出")
+    for index, member in enumerate(view.members, 2):
+        cats.cell(index, 5, member)
+    for index, status in enumerate(STATUSES, 2):
+        cats.cell(index, 7, status)
+    cats.sheet_state = "hidden"
+    last_cat_row = 1 + len(CATEGORIES)
+    last_member_row = 1 + len(view.members)
+    wb.defined_names.add(DefinedName(name="分类列表", attr_text=f"分类!$A$2:$A${last_cat_row}"))
+    wb.defined_names.add(DefinedName(name="成员列表", attr_text=f"分类!$E$2:$E${last_member_row}"))
+    wb.defined_names.add(DefinedName(name="状态列表", attr_text="分类!$G$2:$G$3"))
+
+    exp_items = view.expense_categories()
+    total_exp = view.expense if view.expense != 0 else Decimal("1.00")
+    top = exp_items[:6]
+    rest = exp_items[6:]
+    other_amt = sum((amount for _name, amount in rest), Decimal("0.00"))
+    donut_items = [(name, amount, color(name)) for name, amount in top]
+    if rest:
+        donut_items.append(("其他", other_amt, color("其他")))
+    if not donut_items:
+        donut_items = [("其他", Decimal("0.00"), color("其他"))]
+
+    hs = wb.create_sheet("图表数据")
+    hs["A1"], hs["B1"] = "分类", "金额"
+    for index, (name, amount, _col) in enumerate(donut_items, 2):
+        hs.cell(index, 1, name)
+        hs.cell(index, 2, float(amount)).number_format = "#,##0.00"
+    donut_last = 1 + len(donut_items)
+    hs["D1"], hs["E1"], hs["F1"] = "对比项", view.previous_label or "上月", "本月"
+    previous_income = view.previous_income or Decimal("0.00")
+    previous_expense = view.previous_expense or Decimal("0.00")
+    previous_surplus = view.previous_surplus() or Decimal("0.00")
+    for index, (label, before, current) in enumerate(
+        (("收入", previous_income, view.income), ("净支出", previous_expense, view.expense), ("结余", previous_surplus, view.surplus)),
+        2,
+    ):
+        hs.cell(index, 4, label)
+        hs.cell(index, 5, float(before)).number_format = "#,##0.00"
+        hs.cell(index, 6, float(current)).number_format = "#,##0.00"
+    hs.sheet_state = "hidden"
+
+    meta = wb.create_sheet("元数据")
+    meta["A1"], meta["B1"] = "键", "值"
+    for index, (key, value) in enumerate((
+        ("schema_version", "3"),
+        ("month", view.month),
+        ("currency", "CNY"),
+        ("detail_sheet", "明细"),
+        ("id_column", "交易编号"),
+        ("editable_columns", "分类,说明,状态"),
+        ("do_not_edit", "交易编号,日期,金额,对方,来源,方向"),
+        ("fictional", "1" if view.fictional else "0"),
+    ), 2):
+        meta.cell(index, 1, key)
+        meta.cell(index, 2, value)
+    meta.sheet_state = "hidden"
+
+    ws = wb.create_sheet("总览", 0)
+    paint(ws, 80, 13, PAGE)
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = SURPLUS
+    for col, width in {1: 2.0, 2: 2.2, 3: 3.8, 4: 10.5, 5: 8.5, 6: 11, 7: 7, 8: 9, 9: 1.5, 10: 10.2, 11: 10.2, 12: 10.2, 13: 2.0}.items():
+        ws.column_dimensions[get_column_letter(col)].width = width
+
+    def merge_fill(r1, c1, r2, c2, color, fnt=None, val=None, fmt_code=None, align="left"):
+        if r2 > r1 or c2 > c1:
+            ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
+        for row in range(r1, r2 + 1):
+            for col in range(c1, c2 + 1):
+                ws.cell(row, col).fill = fill(color)
+                ws.cell(row, col).border = NO_BORDER
+        cell = ws.cell(r1, c1)
+        if val is not None:
+            cell.value = val
+        if fnt:
+            cell.font = fnt
+        if fmt_code:
+            cell.number_format = fmt_code
+        cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
+        return cell
+
+    members = "、".join(view.members)
+    sources = "、".join(dict.fromkeys(txn.source for txn in view.transactions))
+    if view.fictional:
+        banner = view.title_note or f"虚构演示数据，不是真实账单。成员：{members}。来源示例：{sources}。"
+    else:
+        banner = f"整理结果，不是银行对账单。成员：{members}。待确认的金额没有算进结余。"
+    ws.row_dimensions[1].height = 10
+    merge_fill(2, 2, 2, 12, PAGE, font(10, color=MUTED), "家庭月报")
+    ws.row_dimensions[2].height = 16
+    merge_fill(3, 2, 3, 12, PAGE, font(26, True, INK), view.title)
+    ws.row_dimensions[3].height = 32
+    merge_fill(4, 2, 4, 12, PAGE, font(9, color=MUTED), banner)
+    ws.row_dimensions[4].height = 16
+    ws.row_dimensions[5].height = 8
+
+    for row in range(6, 10):
+        for col in range(2, 13):
+            ws.cell(row, col).fill = fill(SURPLUS_BG)
+    ws.row_dimensions[6].height = 10
+    merge_fill(7, 2, 7, 12, SURPLUS_BG, font(10, color=SURPLUS), "  本月结余（元）")
+    ws.row_dimensions[7].height = 16
+    merge_fill(8, 2, 8, 12, SURPLUS_BG, font(28, True, SURPLUS), float(view.surplus), "#,##0.00")
+    ws["B8"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[8].height = 32
+    surplus_hint = compared(view.surplus, view.previous_surplus(), view.previous_label)
+    surplus_text = "  不含待确认金额" if not surplus_hint else f"  {surplus_hint} · 不含待确认金额"
+    merge_fill(9, 2, 9, 12, SURPLUS_BG, font(9, color=MUTED), surplus_text)
+    ws.row_dimensions[9].height = 16
+    ws.row_dimensions[10].height = 8
+
+    income_hint = compared(view.income, view.previous_income, view.previous_label) or "已确认收入"
+    expense_hint = compared(view.expense, view.previous_expense, view.previous_label) or "已确认净支出"
+    cards = [
+        (2, 5, "本月收入（元）", float(view.income), INCOME, INCOME_BG, income_hint),
+        (6, 9, "本月净支出（元）", float(view.expense), EXPENSE, EXPENSE_BG, expense_hint),
+        (10, 12, "待确认（元）", float(view.pending_amount), PENDING, PENDING_BG, f"{len(view.pending)} 笔，未计入净支出"),
+    ]
+    for c1, c2, label, val, fg, bg, hint in cards:
+        merge_fill(11, c1, 11, c2, bg)
+        merge_fill(12, c1, 12, c2, bg, font(9, color=fg), "  " + label)
+        merge_fill(13, c1, 13, c2, bg, font(18, True, fg), val, "#,##0.00")
+        ws.cell(13, c1).alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        merge_fill(14, c1, 14, c2, bg, font(8, color=MUTED), "  " + hint)
+    ws.row_dimensions[11].height = 8
+    ws.row_dimensions[12].height = 14
+    ws.row_dimensions[13].height = 24
+    ws.row_dimensions[14].height = 16
+    ws.row_dimensions[15].height = 8
+
+    if view.pending:
+        bits = []
+        for txn in view.pending[:2]:
+            bits.append(f"{txn.date[5:]}  {txn.member}  「{txn.merchant}」  {fmt(txn.amount)} 元（{txn.source}）  {txn.note or '用途还没确认'}")
+        extra = f"  另有 {len(view.pending) - 2} 笔" if len(view.pending) > 2 else ""
+        callout = "  待确认  ·  " + "；".join(bits) + extra
+    else:
+        callout = "  没有待确认的账单。"
+    merge_fill(16, 2, 16, 12, PENDING_BG, font(9, color=PENDING), callout)
+    ws.row_dimensions[16].height = 22
+    ws.row_dimensions[17].height = 10
+
+    merge_fill(18, 2, 18, 8, PAGE, font(14, True, INK), "钱花在哪里")
+    merge_fill(18, 10, 18, 12, PAGE, font(14, True, INK), "分类占比")
+    ws.row_dimensions[18].height = 20
+    merge_fill(19, 2, 19, 8, PAGE, font(8, color=MUTED), "已确认净支出，按金额从高到低。色块与右侧环形图对应。")
+    merge_fill(19, 10, 19, 12, PAGE, font(8, color=MUTED), "前 6 类 + 其他")
+    ws.row_dimensions[19].height = 14
+    for c1, c2, header in ((4, 4, "分类"), (5, 5, "分布"), (6, 6, "金额（元）"), (7, 7, "占比"), (8, 8, "比上月")):
+        merge_fill(20, c1, 20, c2, CHIP, font(8, True, MUTED), header, align="center" if c1 >= 5 else "left")
+    ws.row_dimensions[20].height = 14
+
+    first_cat = 21
+    shown = exp_items or [("（还没有已确认支出）", Decimal("0.00"))]
+    for index, (name, amount) in enumerate(shown):
+        row = first_cat + index
+        bg = PAPER if index % 2 == 0 else CHIP
+        known = name in dict((item[0], item) for item in CATEGORIES)
+        if known and view.previous_label:
+            before = view.previous_categories.get(name, Decimal("0.00"))
+            diff = amount - before
+            if diff > 0:
+                mom, mom_color = f"多 {fmt(diff)}", EXPENSE
+            elif diff < 0:
+                mom, mom_color = f"少 {fmt(-diff)}", INCOME
+            else:
+                mom, mom_color = "相同", MUTED
+        else:
+            mom, mom_color = "—", MUTED
+        chip = color(name) if known else "E8E2DA"
+        icon = emoji(name) if known else ""
+        merge_fill(row, 2, row, 2, chip)
+        merge_fill(row, 3, row, 3, bg, font(12), icon, align="center")
+        merge_fill(row, 4, row, 4, bg, font(9, color=INK), name)
+        merge_fill(row, 5, row, 5, bg)
+        ws.cell(row, 5).value = float(amount)
+        ws.cell(row, 5).number_format = "#,##0.00"
+        ws.cell(row, 5).font = font(1, color=bg)
+        share = float(amount / total_exp) if known and view.expense != 0 else 0
+        merge_fill(row, 6, row, 6, bg, font(9, color=INK), float(amount), "#,##0.00", "right")
+        merge_fill(row, 7, row, 7, bg, font(9, color=MUTED), share, "0.0%", "right")
+        merge_fill(row, 8, row, 8, bg, font(8, color=mom_color), mom, align="right")
+        ws.row_dimensions[row].height = 18
+    last_cat = first_cat + len(shown) - 1
+    if exp_items:
+        ws.conditional_formatting.add(
+            f"E{first_cat}:E{last_cat}",
+            DataBarRule(start_type="num", start_value=0, end_type="max", color=EXPENSE, showValue=False, minLength=0, maxLength=100),
+        )
+
+    donut = DoughnutChart()
+    donut.holeSize = 62
+    donut.title = None
+    donut.legend = None
+    donut.add_data(Reference(hs, min_col=2, min_row=1, max_row=donut_last), titles_from_data=True)
+    donut.set_categories(Reference(hs, min_col=1, min_row=2, max_row=donut_last))
+    donut.series[0].cat = _str_cats(f"'图表数据'!$A$2:$A${donut_last}", [name for name, _v, _c in donut_items])
+    donut.series[0].val = _num_vals(f"'图表数据'!$B$2:$B${donut_last}", [float(amount) for _n, amount, _c in donut_items])
+    points = []
+    for index, (_name, _amount, swatch) in enumerate(donut_items):
+        point = DataPoint(idx=index)
+        point.graphicalProperties = GraphicalProperties(solidFill=swatch, ln=LineProperties(solidFill="FFFFFF", w=8000))
+        points.append(point)
+    donut.series[0].data_points = points
+    donut.graphical_properties = no_line()
+    donut.layout = Layout(manualLayout=ManualLayout(xMode="edge", yMode="edge", x=0.10, y=0.06, w=0.80, h=0.88))
+    donut.anchor = TwoCellAnchor(
+        editAs="twoCell",
+        _from=AnchorMarker(col=9, colOff=0, row=19, rowOff=0),
+        to=AnchorMarker(col=12, colOff=0, row=max(last_cat, 30), rowOff=0),
+    )
+    ws.add_chart(donut)
+    caption_row = last_cat + 1
+    merge_fill(caption_row, 10, caption_row, 12, PAGE, font(8, color=MUTED), f"净支出  {fmt(view.expense)}  元", align="center")
+    ws.row_dimensions[caption_row].height = 14
+
+    section_row = 34 if last_cat + 2 < 34 else last_cat + 4
+    if view.previous_label:
+        merge_fill(section_row, 2, section_row, 8, PAGE, font(14, True, INK), f"和 {view.previous_label}比一比")
+    else:
+        merge_fill(section_row, 2, section_row, 8, PAGE, font(14, True, INK), "这个月")
+    merge_fill(section_row, 10, section_row, 12, PAGE, font(14, True, INK), "成员净支出")
+    ws.row_dimensions[section_row].height = 20
+
+    member_rows = view.member_expenses()
+    total_members = sum((amount for _name, amount in member_rows), Decimal("0.00")) or Decimal("1.00")
+    cursor = section_row + 1
+    for index, (member, amount) in enumerate(member_rows):
+        if index:
+            ws.row_dimensions[cursor].height = 6
+            cursor += 1
+        merge_fill(cursor, 10, cursor, 12, PAPER)
+        ws.row_dimensions[cursor].height = 8
+        cursor += 1
+        merge_fill(cursor, 10, cursor, 12, PAPER, font(9, color=MUTED), "  " + member)
+        ws.row_dimensions[cursor].height = 14
+        cursor += 1
+        merge_fill(cursor, 10, cursor, 12, PAPER, font(16, True, INK), float(amount), "#,##0.00")
+        ws.cell(cursor, 10).alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        ws.row_dimensions[cursor].height = 22
+        cursor += 1
+        share = amount / total_members if view.expense != 0 else Decimal("0")
+        merge_fill(cursor, 10, cursor, 12, PAPER, font(8, color=MUTED), f"  占净支出  {float(share):.1%}")
+        ws.row_dimensions[cursor].height = 14
+        cursor += 1
+
+    if view.previous_label:
+        chart = BarChart()
+        chart.type = "col"
+        chart.style = 10
+        chart.title = None
+        chart.y_axis.title = None
+        chart.y_axis.majorGridlines = None
+        chart.legend = Legend()
+        chart.legend.position = "b"
+        chart.add_data(Reference(hs, min_col=5, min_row=1, max_col=6, max_row=4), titles_from_data=True)
+        chart.set_categories(Reference(hs, min_col=4, min_row=2, max_row=4))
+        chart.gapWidth = 70
+        labels = ["收入", "净支出", "结余"]
+        before = [float(previous_income), float(previous_expense), float(previous_surplus)]
+        current = [float(view.income), float(view.expense), float(view.surplus)]
+        chart.series[0].cat = _str_cats("'图表数据'!$D$2:$D$4", labels)
+        chart.series[0].val = _num_vals("'图表数据'!$E$2:$E$4", before)
+        chart.series[0].graphicalProperties = GraphicalProperties(solidFill=OCT_COL, ln=LineProperties(noFill=True))
+        chart.series[0].tx = SeriesLabel(v=view.previous_label.replace(" ", ""))
+        chart.series[1].cat = _str_cats("'图表数据'!$D$2:$D$4", labels)
+        chart.series[1].val = _num_vals("'图表数据'!$F$2:$F$4", current)
+        chart.series[1].graphicalProperties = GraphicalProperties(solidFill=NOV_COL, ln=LineProperties(noFill=True))
+        chart.series[1].tx = SeriesLabel(v=f"{view.month_number}月")
+        chart.x_axis.tickLblSkip = 1
+        chart.graphical_properties = no_line()
+        chart.height = 6.0
+        chart.width = 10.6
+        ws.add_chart(chart, f"B{section_row + 1}")
+
+    footer = max(section_row + 17, cursor + 2)
+    for row in range(section_row + 1, footer):
+        if ws.row_dimensions[row].height is None:
+            ws.row_dimensions[row].height = 12
+        for col in range(2, 9):
+            if ws.cell(row, col).value is None:
+                ws.cell(row, col).fill = fill(PAGE)
+    ws.row_dimensions[footer - 1].height = 8
+    merge_fill(
+        footer, 2, footer, 12, PAGE, font(8, color=MUTED),
+        "请在「明细」用下拉改分类、说明、状态，不要改交易编号和金额。总览与分类汇总下次整理时按明细重算。"
+        "手机上看图表可能不全，分享请用一并导出的一页 PDF / 长图。",
+    )
+    ws.row_dimensions[footer].height = 24
+    ws.page_setup.orientation = "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.horizontalCentered = True
+    ws.print_options.horizontalCentered = True
+    ws.page_margins = PageMargins(left=0.35, right=0.35, top=0.32, bottom=0.28, header=0, footer=0)
+    ws.print_area = f"A1:M{footer + 1}"
+    _disable_fit(ws)
+
+    detail = wb.create_sheet("明细", 1)
+    detail.sheet_view.showGridLines = False
+    detail.sheet_properties.tabColor = EXPENSE
+    paint(detail, max(50, 6 + len(view.transactions)), 12, PAPER)
+    detail.merge_cells("A1:J1")
+    detail["A1"] = view.title + "逐笔明细"
+    detail["A1"].font = font(16, True, INK)
+    detail["A1"].alignment = Alignment(vertical="center")
+    detail.row_dimensions[1].height = 24
+    detail.merge_cells("A2:J2")
+    detail["A2"] = "可改：分类（下拉）、说明、状态。请勿改交易编号、日期、金额、对方、来源。方向由分类和金额自动判断。待确认行会标黄。"
+    if view.fictional:
+        detail["A2"] = "虚构演示，不是真实账单。" + detail["A2"].value
+    detail["A2"].font = font(9, color=PENDING)
+    detail["A2"].alignment = Alignment(vertical="center", wrap_text=True)
+    for col in range(1, 11):
+        detail.cell(1, col).fill = fill(PAPER)
+        detail.cell(2, col).fill = fill(PENDING_BG)
+    detail.row_dimensions[2].height = 28
+    detail.row_dimensions[3].height = 6
+    for index, header in enumerate(DETAIL_HEADERS, 1):
+        cell = detail.cell(4, index, header)
+        cell.font = font(9, True, "FFFFFF")
+        cell.fill = fill(HEADER)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    detail.row_dimensions[4].height = 20
+    first = 5
+    ordered = sorted(view.transactions, key=lambda txn: (txn.date, txn.txn_id))
+    for offset, txn in enumerate(ordered):
+        row = first + offset
+        bg = PAPER if offset % 2 == 0 else CHIP
+        values = [txn.txn_id, txn.date, txn.member, txn.category, txn.merchant, float(txn.amount),
+                  _direction_formula(row), txn.source, txn.note, txn.status]
+        for col, value in enumerate(values, 1):
+            cell = detail.cell(row, col, value)
+            cell.font = font(9, color=INK if col != 1 else MUTED)
+            cell.fill = fill(bg)
+            cell.border = THIN
+            cell.alignment = Alignment(vertical="center")
+        detail.cell(row, 6).number_format = "#,##0.00"
+        detail.row_dimensions[row].height = 18
+    last = first + len(ordered) - 1 if ordered else first
+    if ordered:
+        table = Table(displayName="Details", ref=f"A4:J{last}")
+        table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=False, showColumnStripes=False)
+        detail.add_table(table)
+    detail.freeze_panes = "A5"
+    for formula, target in (("=分类列表", f"D{first}:D200"), ("=成员列表", f"C{first}:C200"), ("=状态列表", f"J{first}:J200")):
+        check = DataValidation(type="list", formula1=formula, allow_blank=False, showDropDown=False)
+        check.showErrorMessage = True
+        check.error = "请从列表中选择。"
+        check.errorTitle = "不在列表中"
+        check.add(target)
+        detail.add_data_validation(check)
+    detail.conditional_formatting.add(f"A{first}:J200", FormulaRule(formula=[f'$J{first}="待确认"'], fill=fill(PENDING_BG), font=font(9, color=INK)))
+    detail.conditional_formatting.add(f"F{first}:F200", FormulaRule(formula=[f'$G{first}="收入"'], font=font(9, color=INCOME)))
+    detail.conditional_formatting.add(f"F{first}:F200", FormulaRule(formula=[f'$G{first}="退款冲减"'], font=font(9, color=REFUND)))
+    detail.conditional_formatting.add(f"F{first}:F200", FormulaRule(formula=[f'$G{first}="支出"'], font=font(9, color=EXPENSE)))
+    detail.conditional_formatting.add(f"J{first}:J200", FormulaRule(formula=[f'$J{first}="待确认"'], font=font(9, True, PENDING), fill=fill(PENDING_BG)))
+    for index, width in enumerate([16, 12, 8, 12, 22, 12, 11, 14, 28, 10], 1):
+        detail.column_dimensions[get_column_letter(index)].width = width
+    detail.page_setup.orientation = "landscape"
+    detail.page_setup.paperSize = detail.PAPERSIZE_A4
+    detail.page_setup.horizontalCentered = True
+    detail.page_margins = PageMargins(left=0.35, right=0.35, top=0.4, bottom=0.35)
+    detail.print_area = f"A1:J{last}"
+    _disable_fit(detail)
+
+    summary = wb.create_sheet("分类汇总", 2)
+    summary.sheet_view.showGridLines = False
+    summary.sheet_properties.tabColor = INCOME
+    paint(summary, 40, 10, PAGE)
+
+    def sm_fill(r1, c1, r2, c2, color, fnt=None, val=None, fmt_code=None, align="left"):
+        if r2 > r1 or c2 > c1:
+            summary.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
+        for row in range(r1, r2 + 1):
+            for col in range(c1, c2 + 1):
+                summary.cell(row, col).fill = fill(color)
+                summary.cell(row, col).border = NO_BORDER
+        cell = summary.cell(r1, c1)
+        if val is not None:
+            cell.value = val
+        if fnt:
+            cell.font = fnt
+        if fmt_code:
+            cell.number_format = fmt_code
+        cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
+        return cell
+
+    sm_fill(1, 1, 1, 8, PAGE, font(16, True), "分类汇总")
+    summary.row_dimensions[1].height = 24
+    sm_fill(2, 1, 2, 8, PAGE, font(9, color=MUTED), "公式引用「明细」。改分类后请让 WPS / Excel 重新计算。上月金额由技能写入。请不要改表名。")
+    summary.row_dimensions[2].height = 18
+    summary.row_dimensions[3].height = 8
+    previous_header = (view.previous_label or "上月") + "金额（元）"
+    for index, header in enumerate(["", "分类", "类型", "本月金额（元）", "分布", "占净支出", previous_header, "比上月（元）"], 1):
+        cell = summary.cell(4, index, header)
+        cell.font = font(8, True, "FFFFFF")
+        cell.fill = fill(HEADER)
+        cell.alignment = Alignment(horizontal="center" if index >= 3 else "left", vertical="center")
+    summary.row_dimensions[4].height = 18
+    present = {name for name, _amount in exp_items}
+    ordered_names = [name for name, _amount in exp_items]
+    ordered_names += [name for name in EXPENSE_NAMES if name not in present]
+    ordered_names += list(INCOME_NAMES)
+    for offset, name in enumerate(ordered_names):
+        row = 5 + offset
+        flow = "收入" if kind(name) == "income" else "支出"
+        bg = PAPER if offset % 2 == 0 else CHIP
+        summary.cell(row, 1, emoji(name)).font = font(12)
+        summary.cell(row, 1).alignment = Alignment(horizontal="center", vertical="center")
+        summary.cell(row, 2, name).font = font(9)
+        summary.cell(row, 3, flow).font = font(9, color=INCOME if flow == "收入" else EXPENSE)
+        summary.cell(row, 3).alignment = Alignment(horizontal="center")
+        amount_cell = summary.cell(row, 4, f'=SUMIFS(明细!F:F,明细!D:D,B{row},明细!J:J,"已确认")')
+        amount_cell.number_format = "#,##0.00"
+        amount_cell.font = font(9)
+        bar = summary.cell(row, 5, f"=D{row}")
+        bar.number_format = "#,##0.00"
+        bar.font = font(1, color=bg)
+        if flow == "支出":
+            share = summary.cell(row, 6, f'=IF(SUMIF(C:C,"支出",D:D)=0,0,D{row}/SUMIF(C:C,"支出",D:D))')
+            share.number_format = "0.0%"
+        else:
+            share = summary.cell(row, 6, "—")
+            share.alignment = Alignment(horizontal="center")
+        share.font = font(9, color=MUTED)
+        before = summary.cell(row, 7, float(view.previous_categories.get(name, Decimal("0.00"))))
+        before.number_format = "#,##0.00"
+        before.font = font(9)
+        diff = summary.cell(row, 8, f"=D{row}-G{row}")
+        diff.number_format = "#,##0.00"
+        diff.font = font(9)
+        for col in range(1, 9):
+            summary.cell(row, col).fill = fill(bg)
+            summary.cell(row, col).border = THIN
+        summary.row_dimensions[row].height = 18
+    end = 4 + len(ordered_names)
+    last_expense_row = 4 + sum(1 for name in ordered_names if kind(name) != "income")
+    summary.conditional_formatting.add(
+        f"E5:E{last_expense_row}",
+        DataBarRule(start_type="num", start_value=0, end_type="max", color=EXPENSE, showValue=False, minLength=0, maxLength=100),
+    )
+    sm_fill(end + 2, 1, end + 2, 3, PAGE, font(10, True), "已确认收入合计")
+    summary.cell(end + 2, 4, '=SUMIF(C:C,"收入",D:D)').number_format = "#,##0.00"
+    summary.cell(end + 2, 4).font = font(10, True, INCOME)
+    sm_fill(end + 3, 1, end + 3, 3, PAGE, font(10, True), "已确认净支出合计")
+    summary.cell(end + 3, 4, '=SUMIF(C:C,"支出",D:D)').number_format = "#,##0.00"
+    summary.cell(end + 3, 4).font = font(10, True, EXPENSE)
+    sm_fill(end + 4, 1, end + 4, 3, SURPLUS_BG, font(10, True, SURPLUS), "结余")
+    summary.cell(end + 4, 4, f"=D{end + 2}-D{end + 3}").number_format = "#,##0.00"
+    summary.cell(end + 4, 4).font = font(10, True, SURPLUS)
+    summary.cell(end + 4, 4).fill = fill(SURPLUS_BG)
+    sm_fill(end + 6, 1, end + 6, 3, PENDING_BG, font(9, color=PENDING), "待确认金额（未计入上方合计）")
+    summary.cell(end + 6, 4, '=SUMIF(明细!J5:J200,"待确认",明细!F5:F200)').number_format = "#,##0.00"
+    summary.cell(end + 6, 4).font = font(9, color=PENDING)
+    summary.cell(end + 6, 4).fill = fill(PENDING_BG)
+    for index, width in enumerate([5, 14, 10, 16, 14, 12, 16, 14], 1):
+        summary.column_dimensions[get_column_letter(index)].width = width
+    summary.freeze_panes = "A5"
+    summary.page_setup.orientation = "landscape"
+    summary.page_setup.paperSize = summary.PAPERSIZE_A4
+    summary.page_margins = PageMargins(left=0.4, right=0.4, top=0.4, bottom=0.35)
+    summary.print_area = f"A1:H{end + 6}"
+    _disable_fit(summary)
+    wb._sheets = [ws, detail, summary, cats, hs, meta]
+    return wb

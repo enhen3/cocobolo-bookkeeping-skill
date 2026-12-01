@@ -11,7 +11,12 @@ import maintain
 
 ROOT = Path(__file__).resolve().parents[1]
 RED_SUFFIXES = frozenset(".md .txt .html .htm .css .js .py .java .cpp .c .h .php .sh .bat .ps1 .json .xml .sql .ini .cfg .log .db .sqlite .sqlite3 .mdb .accdb .sys".split())
-RED_EXCLUDED = frozenset({".github/workflows/verify.yml", ".gitignore", "references/images/fava-income-statement.jpg"})
+RED_EXCLUDED = frozenset({
+    ".github/workflows/verify.yml",
+    ".github/ISSUE_TEMPLATE/config.yml",
+    ".gitignore",
+    "references/images/fava-income-statement.jpg",
+})
 MAX_FILE = 10 * 1024 * 1024
 MAX_TOTAL = 30 * 1024 * 1024
 

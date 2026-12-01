@@ -20,6 +20,16 @@ import visualize
 from ledger import canonical, digest, immutable_write
 
 
+def _fava_installed():
+    import importlib.metadata as metadata
+    try:
+        metadata.version("fava")
+    except metadata.PackageNotFoundError:
+        return False
+    return True
+
+
+@unittest.skipUnless(_fava_installed(), "fava is an optional advanced viewer and is not part of the default install")
 class VisualizationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

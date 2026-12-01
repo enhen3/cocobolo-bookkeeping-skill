@@ -1,5 +1,7 @@
 # 处理小结与月报口径
 
+给家里人看的是工作簿、长图和 PDF。这里的 JSON 与 Markdown 仍是核对用的机器月报，口径不变：待确认不进净支出，缺来源不是零消费。
+
 面向用户先用现有 CLI JSON 的 `summary.text` 作小结，再给产物路径和下一步。`summary` 是附加字段，原 `result`、`operation`、`pending`、`approved`、`close_status`、错误消息与退出码保持原义；最终状态仍以这些字段和实际产物为准。操作成功不等于月结 complete，partial 不能写成全部成功。
 
 ## 六项固定小结
