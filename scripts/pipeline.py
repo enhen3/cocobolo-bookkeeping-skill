@@ -12,16 +12,25 @@ import hashlib
 import json
 import re
 import sys
+import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 import duplicates
+import history as history_mod
 import memory
 from ledger import ACCOUNT, OWNER, canonical, digest, immutable_write, match_rows, money, month_bounds, safe_output, validate_row
 from month_view import D, MonthView, Txn, load_month
 from parsers import banks
-from questions import DATA_LINE, conflict_question, duplicate_question, purpose_question, refund_question
+from questions import (
+    DATA_LINE,
+    conflict_question,
+    duplicate_question,
+    grouped_purpose_question,
+    purpose_question,
+    refund_question,
+)
 from roundtrip import read_detail_edits
 from taxonomy import BY_NAME, EXPENSE_NAMES, INCOME_NAMES, kind
 
@@ -629,17 +638,25 @@ def _check_missing_sources(config_info: dict, detected_kinds: list[tuple[dict, s
     return missing, warnings
 
 
-def _run_previous_readback(data_dir: Path, month: str) -> tuple[list[dict], dict | None, list[str]]:
-    prev = _prev_month(month)
-    prev_dir = data_dir / "runs" / prev
-    batch = _latest_batch_dir(prev_dir)
-    if batch is None:
-        return [], None, []
+def _run_previous_readback(
+    data_dir: Path,
+    month: str,
+) -> tuple[list[dict], dict | None, MonthView | None, str | None, list[str]]:
+    found = history_mod.previous_stored_month(data_dir, month)
+    if found is not None:
+        prev, batch = found
+    else:
+        prev = _prev_month(month)
+        batch = _latest_batch_dir(data_dir / "runs" / prev)
+        if batch is None:
+            return [], None, None, None, []
     wb_path = batch / "月报.xlsx"
     data_path = batch / "月度数据.json"
     warnings: list[str] = []
     updates: list[dict] = []
     prev_summary: dict | None = None
+    prev_view: MonthView | None = None
+    prev_month_used: str | None = None
 
     prev_raw = json.loads(data_path.read_text(encoding="utf-8")) if data_path.is_file() else None
     if wb_path.is_file():
@@ -704,17 +721,22 @@ def _run_previous_readback(data_dir: Path, month: str) -> tuple[list[dict], dict
                 members=list(prev_raw.get("members") or []),
                 transactions=prev_txns,
             )
-            prev_cats = {name: money(amt) for name, amt in prev_view.expense_categories()}
+            cat_totals: dict[str, Decimal] = {}
+            for txn in prev_view.confirmed:
+                cat_totals[txn.category] = cat_totals.get(txn.category, D(0)) + txn.amount
+            prev_cats = {name: money(amt) for name, amt in cat_totals.items() if amt != 0}
             prev_summary = {
                 "label": f"{int(prev[5:7])} 月",
                 "income": money(prev_view.income),
                 "expense": money(prev_view.expense),
                 "categories": prev_cats,
             }
+            prev_month_used = prev
         except Exception:
             prev_summary = None
+            prev_view = None
 
-    return updates, prev_summary, warnings
+    return updates, prev_summary, prev_view, prev_month_used, warnings
 
 
 def _load_answers_file(answers_path: Path | None) -> dict[str, dict]:
@@ -984,12 +1006,48 @@ def _save_pending_state(month_dir: Path, state: dict, questions: list[dict]) -> 
     return state_path, template_path
 
 
+SUGGESTED_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("交通", ("地铁", "公交", "打车", "网约车", "加油", "充电站")),
+    ("餐饮", ("食堂", "餐厅", "咖啡", "外卖", "早餐")),
+    ("日用", ("超市", "便利店")),
+    ("通讯", ("话费", "宽带")),
+    ("医疗", ("医院", "药房")),
+    ("居住", ("房租", "物业", "水电", "燃气")),
+)
+
+
+def _suggest_category(merchant: str, direction: str, goods: str = "") -> str | None:
+    """Return a conservative suggested category for display only (never auto-applied)."""
+    if direction != "expense":
+        return None
+    for text in (merchant, goods):
+        if not text:
+            continue
+        for category, keywords in SUGGESTED_KEYWORDS:
+            if any(kw in text for kw in keywords):
+                return category
+    return None
+
+
 def _resolve_category(answer_obj: dict) -> str | None:
     for field in ("category", "answer"):
         val = str(answer_obj.get(field) or "").strip()
+        if val.startswith("建议："):
+            val = val[len("建议："):].strip()
+        elif val.startswith("建议:"):
+            val = val[len("建议:"):].strip()
         if val in BY_NAME:
             return val
     return None
+
+
+def _serialize_question(q: dict) -> dict:
+    item = {"id": q["id"], "text": q["text"], "options": q["options"], "kind": q["kind"]}
+    if q.get("suggested"):
+        item["suggested"] = q["suggested"]
+    if q.get("count") and q["count"] > 1:
+        item["count"] = q["count"]
+    return item
 
 
 def _should_remember(answer_obj: dict) -> bool:
@@ -1018,6 +1076,7 @@ def run_month_pipeline(
     password_flags: list[str] | None = None,
 ) -> dict:
     """Execute the one-shot monthly bookkeeping pipeline."""
+    started = time.monotonic()
     progress: list[str] = []
     try:
         data_dir = safe_output(data_dir)
@@ -1121,10 +1180,13 @@ def run_month_pipeline(
             "questions": owner_questions,
         }
         _state_path, template_path = _save_pending_state(month_dir, state, owner_questions)
+        prev_found = history_mod.previous_stored_month(data_dir, month)
         return {
             "ok": True,
             "action": "needs_answers",
             "month": month,
+            "previous_month_used": prev_found[0] if prev_found else None,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
             "progress": progress,
             "questions": [
                 {"id": q["id"], "text": q["text"], "options": q["options"], "kind": q["kind"]}
@@ -1134,7 +1196,7 @@ def run_month_pipeline(
         }
 
     # Run previous-month readback first so edits update merchant memory before classifying this month
-    readback_updates, prev_summary, warnings = _run_previous_readback(data_dir, month)
+    readback_updates, prev_summary, prev_view, previous_month_used, warnings = _run_previous_readback(data_dir, month)
 
     # Step 1: Detect format and parse all inputs
     _emit_progress(progress, f"第 1 步/共 4 步：读取 {len(file_member_pairs)} 份账单…")
@@ -1201,6 +1263,7 @@ def run_month_pipeline(
     # Pass 1: classify non-refund rows first so paired original expenses have categories ready
     row_category_by_id: dict[str, str] = {}
     deferred_refunds: list[dict] = []
+    purpose_candidates: list[dict] = []
 
     for row in merged_rows:
         amt = Decimal(row["amount"])
@@ -1290,62 +1353,124 @@ def run_month_pipeline(
             })
             continue
 
-        # Needs human confirmation (none / mixed / conflict)
-        qid = _question_id("purpose", [row["id"]])
+        purpose_candidates.append({
+            "row": row,
+            "amt": amt,
+            "abs_amt": abs_amt,
+            "direction": direction,
+            "merchant": merchant,
+            "source_label": source_label,
+            "member_label": member_label,
+            "mem": mem,
+        })
+
+    # Pass 1b: Group unconfirmed purpose candidates by (normalized merchant, direction).
+    # Mixed-purpose merchants and rule conflicts always remain one question per row.
+    purpose_groups: dict[tuple, list[dict]] = {}
+    for cand in purpose_candidates:
+        mem_status = cand["mem"]["status"]
+        norm = memory.normalize_merchant(cand["merchant"])
+        if mem_status in {"mixed", "conflict"} or not norm:
+            key: tuple = ("single", cand["row"]["id"])
+        else:
+            key = ("group", norm, cand["direction"])
+        purpose_groups.setdefault(key, []).append(cand)
+
+    for key, group in purpose_groups.items():
+        first = group[0]
+        mem = first["mem"]
+        direction = first["direction"]
+        merchant = first["merchant"]
+        group_ids = [item["row"]["id"] for item in group]
+        if key[0] == "group":
+            qid = _question_id("purpose", [f"merchant:{key[1]}:{key[2]}"])
+        else:
+            qid = _question_id("purpose", group_ids)
         ans = answers.get(qid)
         if not ans:
+            combined_goods = " ".join((item["row"].get("goods") or "").strip() for item in group)
+            suggested = None if mem["status"] == "conflict" else _suggest_category(merchant, direction, combined_goods)
             if mem["status"] == "conflict":
-                prompt = conflict_question(merchant=merchant, amount=abs_amt, choices=mem["categories"])
+                prompt = conflict_question(merchant=merchant, amount=first["abs_amt"], choices=mem["categories"])
                 options = list(mem["categories"]) + [
                     c for c in (INCOME_NAMES if direction == "income" else EXPENSE_NAMES)
                     if c not in mem["categories"]
                 ] + ["先这样（待确认）"]
             else:
-                prompt = purpose_question(date=row["date"], merchant=merchant, amount=abs_amt, source=source_label)
-                options = list(INCOME_NAMES if direction == "income" else EXPENSE_NAMES) + [
+                if len(group) == 1:
+                    prompt = purpose_question(
+                        date=first["row"]["date"],
+                        merchant=merchant,
+                        amount=first["abs_amt"],
+                        source=first["source_label"],
+                    )
+                else:
+                    total_amt = money(sum((abs(item["amt"]) for item in group), Decimal("0.00")))
+                    sorted_items = sorted(
+                        ((item["row"]["date"], item["abs_amt"]) for item in group),
+                        key=lambda pair: pair[0],
+                    )
+                    prompt = grouped_purpose_question(
+                        merchant=merchant,
+                        count=len(group),
+                        total_amount=total_amt,
+                        items=sorted_items,
+                        sources=[item["source_label"] for item in group],
+                    )
+                base_options = list(INCOME_NAMES if direction == "income" else EXPENSE_NAMES) + [
                     "内部划转/代付/借款（不计收支）",
                     "先这样（待确认）",
                 ]
-            open_questions.append({
+                options = ([f"建议：{suggested}"] + base_options) if suggested else base_options
+            q_obj = {
                 "id": qid,
                 "kind": "purpose",
-                "ids": [row["id"]],
+                "ids": group_ids,
                 "reason": mem["status"],
                 "text": prompt,
                 "options": options,
-            })
+            }
+            if len(group) > 1:
+                q_obj["count"] = len(group)
+            if suggested:
+                q_obj["suggested"] = suggested
+            open_questions.append(q_obj)
             continue
 
         raw_ans = str(ans.get("answer") or "").strip()
         if raw_ans in PENDING_ANSWERS or ans.get("category") == "待确认":
-            resolved_records.append({
-                "row": row,
-                "member": member_label,
-                "category": "其他收入" if direction == "income" else "购物",
-                "amount": abs_amt,
-                "source": source_label,
-                "merchant": merchant,
-                "note": str(ans.get("note") or row.get("goods") or "用途未确认").strip(),
-                "status": "待确认",
-            })
+            for item in group:
+                row = item["row"]
+                resolved_records.append({
+                    "row": row,
+                    "member": item["member_label"],
+                    "category": "其他收入" if item["direction"] == "income" else "购物",
+                    "amount": item["abs_amt"],
+                    "source": item["source_label"],
+                    "merchant": item["merchant"],
+                    "note": str(ans.get("note") or row.get("goods") or "用途未确认").strip(),
+                    "status": "待确认",
+                })
             continue
         if raw_ans in TRANSFER_ANSWERS:
-            excluded_non_spending += 1
+            excluded_non_spending += len(group)
             continue
         if raw_ans in REFUND_ANSWERS:
             cat = str(ans.get("category") or "").strip()
             if cat not in BY_NAME:
                 cat = "购物"
-            resolved_records.append({
-                "row": row,
-                "member": member_label,
-                "category": cat,
-                "amount": money(-abs(amt)),
-                "source": source_label,
-                "merchant": merchant,
-                "note": str(ans.get("note") or "退款冲减").strip(),
-                "status": "已确认",
-            })
+            for item in group:
+                row = item["row"]
+                resolved_records.append({
+                    "row": row,
+                    "member": item["member_label"],
+                    "category": cat,
+                    "amount": money(-abs(item["amt"])),
+                    "source": item["source_label"],
+                    "merchant": item["merchant"],
+                    "note": str(ans.get("note") or "退款冲减").strip(),
+                    "status": "已确认",
+                })
             continue
 
         chosen_cat = _resolve_category(ans)
@@ -1354,25 +1479,23 @@ def run_month_pipeline(
                 f"问题 {qid} 的分类「{raw_ans}」不在家庭分类列表里。",
                 f"请从以下分类中选择：{'、'.join(BY_NAME)}，或填写「pending」先标为待确认。",
             )
-        if kind(chosen_cat) != direction:
-            # Allow user to override direction if e.g. refund or mislabeled, but keep memory safe
-            actual_dir = kind(chosen_cat)
-        else:
-            actual_dir = direction
+        actual_dir = kind(chosen_cat)
 
-        resolved_records.append({
-            "row": row,
-            "member": member_label,
-            "category": chosen_cat,
-            "amount": abs_amt,
-            "source": source_label,
-            "merchant": merchant,
-            "note": str(ans.get("note") or row.get("goods") or "").strip(),
-            "status": "已确认",
-        })
-        row_category_by_id[row["id"]] = chosen_cat
+        for item in group:
+            row = item["row"]
+            resolved_records.append({
+                "row": row,
+                "member": item["member_label"],
+                "category": chosen_cat,
+                "amount": item["abs_amt"],
+                "source": item["source_label"],
+                "merchant": item["merchant"],
+                "note": str(ans.get("note") or row.get("goods") or "").strip(),
+                "status": "已确认",
+            })
+            row_category_by_id[row["id"]] = chosen_cat
 
-        # Queue household merchant memory updates to apply after all rows in this pass are validated
+        # Queue household merchant memory update ONCE for the group
         if _is_mixed_answer(ans):
             pending_memory_ops.append({
                 "op": "mixed",
@@ -1477,15 +1600,14 @@ def run_month_pipeline(
             "ok": True,
             "action": "needs_answers",
             "month": month,
+            "previous_month_used": previous_month_used,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
             "progress": progress,
             "warnings": warnings,
             "missing_sources": missing_sources,
             "auto_categorized": auto_categorized,
             "readback_updates": readback_updates,
-            "questions": [
-                {"id": q["id"], "text": q["text"], "options": q["options"], "kind": q["kind"]}
-                for q in open_questions
-            ],
+            "questions": [_serialize_question(q) for q in open_questions],
             "answers_template": str(template_path),
         }
 
@@ -1560,6 +1682,13 @@ def run_month_pipeline(
     month_data_path = immutable_write(batch_dir / "月度数据.json", canonical(month_payload))
     view = load_month(month_data_path)
 
+    hist = history_mod.collect_history(data_dir, view)
+    if prev_view is not None:
+        hist = history_mod.normalize_history(
+            view,
+            [prev_view if item.month == prev_view.month else item for item in hist],
+        )
+
     from run_month import export_month
     exported = export_month(
         view,
@@ -1567,11 +1696,14 @@ def run_month_pipeline(
         warnings=warnings,
         auto_categorized=auto_categorized,
         excluded_non_spending=excluded_non_spending,
+        history=hist,
     )
     exported.update({
         "action": "exported",
         "batch_dir": str(batch_dir),
         "month_data": str(month_data_path),
+        "previous_month_used": previous_month_used,
+        "elapsed_seconds": round(time.monotonic() - started, 3),
         "progress": progress,
         "warnings": warnings,
         "missing_sources": missing_sources,
@@ -1580,3 +1712,41 @@ def run_month_pipeline(
         "excluded_non_spending": excluded_non_spending,
     })
     return exported
+
+
+def run_next_month_pipeline(
+    *,
+    data_dir: Path,
+    inputs: list[Path],
+    month: str | None = None,
+    answers_path: Path | None = None,
+    member_flags: list[str] | None = None,
+    password_flags: list[str] | None = None,
+) -> dict:
+    """Thin wrapper over run_month_pipeline defaulting --month to the month after the latest stored batch."""
+    try:
+        safe_dir = safe_output(data_dir)
+    except ValueError as exc:
+        raise PipelineError(
+            "数据文件夹不能放在代码仓库里。",
+            "请换一个普通的个人文件夹（不要在任何 git 项目目录内）作为 --data-dir。",
+        ) from exc
+
+    target_month = month
+    if not target_month:
+        latest = history_mod.latest_stored_month(safe_dir)
+        if latest is None:
+            raise PipelineError(
+                "这个文件夹里还没有整理过的历史月份，无法自动推算下一个月。",
+                "请加上 --month YYYY-MM 指定要整理的月份，或先整理第一个月。",
+            )
+        target_month = history_mod.next_month_str(latest)
+
+    return run_month_pipeline(
+        data_dir=safe_dir,
+        month=target_month,
+        inputs=inputs,
+        answers_path=answers_path,
+        member_flags=member_flags,
+        password_flags=password_flags,
+    )

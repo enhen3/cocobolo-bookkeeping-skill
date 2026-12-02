@@ -416,7 +416,10 @@ class MerchantMemoryTests(unittest.TestCase):
             self.assertEqual(r1["action"], "needs_answers")
 
             m1_answers = []
-            seen_baihuo = 0
+            baihuo_qs = [q for q in r1["questions"] if "示例百货" in q["text"]]
+            self.assertEqual(len(baihuo_qs), 1)
+            self.assertIn("2 笔", baihuo_qs[0]["text"])
+            self.assertIn("180.00", baihuo_qs[0]["text"])
             for q in r1["questions"]:
                 text = q["text"]
                 if q["kind"] == "refund":
@@ -425,13 +428,13 @@ class MerchantMemoryTests(unittest.TestCase):
                     m1_answers.append({"id": q["id"], "answer": "transfer"})
                 elif "示例充电站" in text:
                     # Remember by default (no explicit remember flag needed)
+                    self.assertEqual(q.get("suggested"), "交通")
+                    self.assertEqual(q["options"][0], "建议：交通")
                     m1_answers.append({"id": q["id"], "answer": "交通"})
                 elif "示例综合超市" in text:
                     m1_answers.append({"id": q["id"], "answer": "日用", "mixed": True})
                 elif "示例百货" in text:
-                    seen_baihuo += 1
-                    cat = "购物" if seen_baihuo == 1 else "日用"
-                    m1_answers.append({"id": q["id"], "answer": cat})
+                    m1_answers.append({"id": q["id"], "answer": "购物"})
                 elif "示例临时店" in text:
                     m1_answers.append({"id": q["id"], "answer": "购物", "remember": False})
                 elif "示例退款咖啡" in text:
@@ -447,6 +450,15 @@ class MerchantMemoryTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(r1_done["action"], "exported")
             self.assertEqual(r1_done["excluded_non_spending"], 1)
+
+            # Simulate a second conflicting confirmation for 示例百货 (购物 vs 日用)
+            memory.record(
+                data_dir,
+                merchant="示例百货",
+                direction="expense",
+                category="日用",
+                confirmation_ref="second-conflict-confirmation",
+            )
 
             # Verify plaintext merchant names are never stored in rules/merchants
             for path in (data_dir / "rules" / "merchants").rglob("*.json"):
@@ -646,6 +658,83 @@ class MerchantMemoryTests(unittest.TestCase):
             self.assertIsNone(memory.record(data_dir, merchant="示例划转", direction="expense", category="购物", confirmation_ref="q-3", event_type="transfer"))
             self.assertIsNone(memory.record(data_dir, merchant="示例退货", direction="expense", category="购物", confirmation_ref="q-4", is_refund=True))
 
+    def test_grouped_purpose_questions_suggested_category_and_refund_as_expense(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-month-group-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private"
+            ali = _write_alipay_csv(root / "group_ali.csv", [
+                ("2026-11-01 12:00:00", "20.00", "支出", "余额", "示例食堂", "", "交易成功", "G-1"),
+                ("2026-11-03 12:10:00", "35.00", "支出", "余额", "示例食堂(东湖店)", "", "交易成功", "G-2"),
+                ("2026-11-05 12:20:00", "55.00", "支出", "余额", "示例食堂", "", "交易成功", "G-3"),
+                ("2026-11-06 10:00:00", "40.00", "支出", "余额", "示例咖啡馆", "", "交易成功", "G-4"),
+                ("2026-11-06 11:00:00", "40.00", "收入", "余额", "示例咖啡馆", "当日退款", "退款成功", "G-5"),
+            ])
+
+            code, res1, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-11", "--inputs", str(ali),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(res1["action"], "needs_answers")
+            # 3 rows of 示例食堂 -> 1 grouped question; 1 row of 示例咖啡馆 expense -> 1 question; 1 refund -> 1 question
+            purpose_qs = [q for q in res1["questions"] if q["kind"] == "purpose"]
+            refund_qs = [q for q in res1["questions"] if q["kind"] == "refund"]
+            self.assertEqual(len(purpose_qs), 2)
+            self.assertEqual(len(refund_qs), 1)
+
+            canteen_q = next(q for q in purpose_qs if "示例食堂" in q["text"])
+            self.assertIn("3 笔", canteen_q["text"])
+            self.assertIn("110.00", canteen_q["text"])
+            self.assertEqual(canteen_q.get("suggested"), "餐饮")
+            self.assertEqual(canteen_q["options"][0], "建议：餐饮")
+            self.assertEqual(canteen_q.get("count"), 3)
+
+            coffee_q = next(q for q in purpose_qs if "示例咖啡馆" in q["text"])
+            self.assertEqual(coffee_q.get("suggested"), "餐饮")
+            self.assertEqual(coffee_q["options"][0], "建议：餐饮")
+
+            # Answer grouped question with "建议：餐饮", coffee expense as "餐饮",
+            # and refund question directly with expense category "餐饮" (must be treated as refund!)
+            ans_path = root / "group_ans.json"
+            ans_path.write_text(json.dumps([
+                {"id": canteen_q["id"], "answer": "建议：餐饮"},
+                {"id": coffee_q["id"], "answer": "餐饮", "remember": False},
+                {"id": refund_qs[0]["id"], "answer": "餐饮"},
+            ], ensure_ascii=False), encoding="utf-8")
+
+            code2, res2, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-11",
+                "--inputs", str(ali), "--answers", str(ans_path),
+            )
+            self.assertEqual(code2, 0)
+            self.assertEqual(res2["action"], "exported")
+            # 20 + 35 + 55 + 40 - 40 (refund) = 110.00 net expense, 0.00 income
+            self.assertEqual(res2["income"], "0.00")
+            self.assertEqual(res2["net_expenses"], "110.00")
+            # All 3 示例食堂 rows are categorized as 餐饮, and 示例食堂 is remembered once
+            view = load_month(Path(res2["month_data"]))
+            canteen_txns = [t for t in view.transactions if "示例食堂" in t.merchant]
+            self.assertEqual(len(canteen_txns), 3)
+            self.assertTrue(all(t.category == "餐饮" and t.confirmed for t in canteen_txns))
+            self.assertEqual(memory.lookup(data_dir, "示例食堂", "expense")["status"], "match")
+            self.assertEqual(memory.lookup(data_dir, "示例咖啡馆", "income")["status"], "none")
+
+            # Verify mixed and conflict merchants stay 1 question per row (never grouped)
+            memory.mark_mixed(data_dir, merchant="示例混用店", direction="expense", confirmation_ref="test-mix")
+            memory.record(data_dir, merchant="示例冲突店", direction="expense", category="购物", confirmation_ref="c1")
+            memory.record(data_dir, merchant="示例冲突店", direction="expense", category="日用", confirmation_ref="c2")
+            ali2 = _write_alipay_csv(root / "mix_conflict.csv", [
+                ("2026-12-01 10:00:00", "30.00", "支出", "余额", "示例混用店", "", "交易成功", "MC-1"),
+                ("2026-12-02 10:00:00", "40.00", "支出", "余额", "示例混用店", "", "交易成功", "MC-2"),
+                ("2026-12-03 10:00:00", "50.00", "支出", "余额", "示例冲突店", "", "交易成功", "MC-3"),
+                ("2026-12-04 10:00:00", "60.00", "支出", "余额", "示例冲突店", "", "交易成功", "MC-4"),
+            ])
+            code3, res3, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-12", "--inputs", str(ali2),
+            )
+            self.assertEqual(code3, 0)
+            self.assertEqual(res3["action"], "needs_answers")
+            self.assertEqual(len(res3["questions"]), 4)
+
     def test_questions_default_remember_wording_and_skill_welcome_contract(self):
         prompt = purpose_question(date="2026-12-01", merchant="示例小店", amount="12.00", source="支付宝")
         self.assertIn("我会记住这家店以后按这个分类", prompt)
@@ -658,7 +747,9 @@ class MerchantMemoryTests(unittest.TestCase):
         self.assertIn("## 三个问题（一次问一个）", skill_text)
         self.assertIn("要先看看示范吗？", skill_text)
         self.assertIn("scripts/run_month.py month", skill_text)
-        self.assertNotIn("next-month", skill_text)
+        self.assertIn("scripts/run_month.py next-month", skill_text)
+        self.assertIn("接着整理 X 月", skill_text)
+        self.assertIn("大约 10 分钟，主要是你导出账单的时间", skill_text)
         body_lines = skill_text.split("---", 2)[2].splitlines()
         self.assertLessEqual(len(body_lines), 200)
 

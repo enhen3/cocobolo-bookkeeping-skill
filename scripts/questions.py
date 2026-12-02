@@ -34,6 +34,29 @@ def purpose_question(*, date: str, merchant: str, amount: str, source: str) -> s
     )
 
 
+def grouped_purpose_question(
+    *,
+    merchant: str,
+    count: int,
+    total_amount: str,
+    items: list[tuple[str, str]],
+    sources: list[str],
+) -> str:
+    shown = items[:6]
+    detail_parts = [f"{dt[5:]} {_money(amt)} 元" for dt, amt in shown]
+    if len(items) > 6:
+        detail_parts.append(f"等共 {count} 笔")
+    detail_text = "、".join(detail_parts)
+    source_text = "、".join(dict.fromkeys(sources)) if sources else "账单"
+    return (
+        f"「{merchant}」这个月有 {count} 笔，共 {_money(total_amount)} 元"
+        f"（{detail_text}；来源：{source_text}）。账单只有商户名，看不出用途。这些都是什么开支？\n"
+        "可选支出：餐饮、居住、购物、日用、人情礼物、交通、娱乐、教育、通讯、医疗；如是收入可选：工资收入、其他收入（请用一句话说）。\n"
+        "我会记住这家店以后按这个分类；如果这家每次用途不一样，告诉我「这家每次不一样」；只改这几笔就说「只这一笔」。（说「以后也这样」同样会记住。）\n"
+        + DATA_LINE
+    )
+
+
 def refund_question(*, date: str, merchant: str, amount: str) -> str:
     return (
         f"{date} 从「{merchant}」收到 {_money(amount)} 元，同一天或前后有一笔相同金额的支出。这是退款吗？\n"

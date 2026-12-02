@@ -29,6 +29,8 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.page import PageMargins
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
+from history import normalize_history
+from insights import EMPTY_INSIGHTS_TEXT, INSIGHTS_TITLE, compute_insights
 from month_view import MonthView, compared, fmt
 from taxonomy import CATEGORIES, EXPENSE_NAMES, INCOME_NAMES, STATUSES, color, emoji, kind
 
@@ -125,9 +127,14 @@ def _direction_formula(row: int) -> str:
     return f'=IF(OR({checks}),"收入",IF(F{row}<0,"退款冲减","支出"))'
 
 
-def workbook_bytes(view: MonthView) -> bytes:
+def workbook_bytes(
+    view: MonthView,
+    *,
+    history: list[MonthView] | None = None,
+    insights: list[dict] | None = None,
+) -> bytes:
     raw = io.BytesIO()
-    build_workbook(view).save(raw)
+    build_workbook(view, history=history, insights=insights).save(raw)
     source = zipfile.ZipFile(io.BytesIO(raw.getvalue()))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
@@ -146,7 +153,14 @@ def workbook_bytes(view: MonthView) -> bytes:
     return out.getvalue()
 
 
-def build_workbook(view: MonthView) -> Workbook:
+def build_workbook(
+    view: MonthView,
+    *,
+    history: list[MonthView] | None = None,
+    insights: list[dict] | None = None,
+) -> Workbook:
+    hist = normalize_history(view, history)
+    facts = compute_insights(view, history=hist) if insights is None else list(insights)[:3]
     wb = Workbook()
     fixed = datetime(2001, 1, 1, 0, 0, 0)
     wb.properties.created = fixed
@@ -218,7 +232,7 @@ def build_workbook(view: MonthView) -> Workbook:
     meta.sheet_state = "hidden"
 
     ws = wb.create_sheet("总览", 0)
-    paint(ws, 80, 13, PAGE)
+    paint(ws, 100, 13, PAGE)
     ws.sheet_view.showGridLines = False
     ws.sheet_properties.tabColor = SURPLUS
     for col, width in {1: 2.0, 2: 2.2, 3: 3.8, 4: 10.5, 5: 8.5, 6: 11, 7: 7, 8: 9, 9: 1.5, 10: 10.2, 11: 10.2, 12: 10.2, 13: 2.0}.items():
@@ -300,19 +314,38 @@ def build_workbook(view: MonthView) -> Workbook:
         callout = "  没有待确认的账单。"
     merge_fill(16, 2, 16, 12, PENDING_BG, font(9, color=PENDING), callout)
     ws.row_dimensions[16].height = 22
-    ws.row_dimensions[17].height = 10
+    ws.row_dimensions[17].height = 8
 
-    merge_fill(18, 2, 18, 8, PAGE, font(14, True, INK), "钱花在哪里")
-    merge_fill(18, 10, 18, 12, PAGE, font(14, True, INK), "分类占比")
-    ws.row_dimensions[18].height = 20
-    merge_fill(19, 2, 19, 8, PAGE, font(8, color=MUTED), "已确认净支出，按金额从高到低。色块与右侧环形图对应。")
-    merge_fill(19, 10, 19, 12, PAGE, font(8, color=MUTED), "前 6 类 + 其他")
-    ws.row_dimensions[19].height = 14
+    # Insights card: 这个月值得注意的 3 件事
+    insights_title_row = 18
+    merge_fill(insights_title_row, 2, insights_title_row, 12, PAPER, font(11, True, INK), "  " + INSIGHTS_TITLE)
+    ws.row_dimensions[insights_title_row].height = 20
+    ins_row = insights_title_row + 1
+    if facts:
+        for idx, fact in enumerate(facts, 1):
+            line = f"  {idx}. {fact['text']}"
+            merge_fill(ins_row, 2, ins_row, 12, PAPER, font(9, color=INK), line)
+            ws.row_dimensions[ins_row].height = max(17, _wrapped_lines(line, 92.0) * 14 + 3)
+            ins_row += 1
+    else:
+        merge_fill(ins_row, 2, ins_row, 12, PAPER, font(9, color=MUTED), "  " + EMPTY_INSIGHTS_TEXT)
+        ws.row_dimensions[ins_row].height = 18
+        ins_row += 1
+    ws.row_dimensions[ins_row].height = 8
+
+    cat_section_row = ins_row + 1
+    merge_fill(cat_section_row, 2, cat_section_row, 8, PAGE, font(14, True, INK), "钱花在哪里")
+    merge_fill(cat_section_row, 10, cat_section_row, 12, PAGE, font(14, True, INK), "分类占比")
+    ws.row_dimensions[cat_section_row].height = 20
+    merge_fill(cat_section_row + 1, 2, cat_section_row + 1, 8, PAGE, font(8, color=MUTED), "已确认净支出，按金额从高到低。色块与右侧环形图对应。")
+    merge_fill(cat_section_row + 1, 10, cat_section_row + 1, 12, PAGE, font(8, color=MUTED), "前 6 类 + 其他")
+    ws.row_dimensions[cat_section_row + 1].height = 14
+    cat_header_row = cat_section_row + 2
     for c1, c2, header in ((4, 4, "分类"), (5, 5, "分布"), (6, 6, "金额（元）"), (7, 7, "占比"), (8, 8, "比上月")):
-        merge_fill(20, c1, 20, c2, CHIP, font(8, True, MUTED), header, align="center" if c1 >= 5 else "left")
-    ws.row_dimensions[20].height = 14
+        merge_fill(cat_header_row, c1, cat_header_row, c2, CHIP, font(8, True, MUTED), header, align="center" if c1 >= 5 else "left")
+    ws.row_dimensions[cat_header_row].height = 14
 
-    first_cat = 21
+    first_cat = cat_header_row + 1
     shown = exp_items or [("（还没有已确认支出）", Decimal("0.00"))]
     for index, (name, amount) in enumerate(shown):
         row = first_cat + index
@@ -368,15 +401,15 @@ def build_workbook(view: MonthView) -> Workbook:
     donut.layout = Layout(manualLayout=ManualLayout(xMode="edge", yMode="edge", x=0.10, y=0.06, w=0.80, h=0.88))
     donut.anchor = TwoCellAnchor(
         editAs="twoCell",
-        _from=AnchorMarker(col=9, colOff=0, row=19, rowOff=0),
-        to=AnchorMarker(col=12, colOff=0, row=max(last_cat, 30), rowOff=0),
+        _from=AnchorMarker(col=9, colOff=0, row=cat_header_row - 1, rowOff=0),
+        to=AnchorMarker(col=12, colOff=0, row=max(last_cat, first_cat + 9), rowOff=0),
     )
     ws.add_chart(donut)
     caption_row = last_cat + 1
     merge_fill(caption_row, 10, caption_row, 12, PAGE, font(8, color=MUTED), f"净支出  {fmt(view.expense)}  元", align="center")
     ws.row_dimensions[caption_row].height = 14
 
-    section_row = 34 if last_cat + 2 < 34 else last_cat + 4
+    section_row = max(last_cat + 3, first_cat + 13)
     if view.previous_label:
         merge_fill(section_row, 2, section_row, 8, PAGE, font(14, True, INK), f"和 {view.previous_label}比一比")
     else:
@@ -628,5 +661,287 @@ def build_workbook(view: MonthView) -> Workbook:
     summary.page_margins = PageMargins(left=0.4, right=0.4, top=0.4, bottom=0.35, header=0, footer=0)
     summary.print_area = f"A1:H{end + 6}"
     _disable_fit(summary)
-    wb._sheets = [ws, detail, summary, cats, hs, meta]
+    cum = _build_cumulative_sheet(wb, view, hist)
+    wb._sheets = [ws, detail, summary, cum, cats, hs, meta]
     return wb
+
+
+def _build_cumulative_sheet(wb: Workbook, view: MonthView, hist: list[MonthView]):
+    cum = wb.create_sheet("累计", 3)
+    cum.sheet_view.showGridLines = False
+    cum.sheet_properties.tabColor = SURPLUS
+
+    def c_fill(r1, c1, r2, c2, bg_color, fnt=None, val=None, fmt_code=None, align="left"):
+        if r2 > r1 or c2 > c1:
+            cum.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
+        for row in range(r1, r2 + 1):
+            for col in range(c1, c2 + 1):
+                cum.cell(row, col).fill = fill(bg_color)
+                cum.cell(row, col).border = NO_BORDER
+        cell = cum.cell(r1, c1)
+        if val is not None:
+            cell.value = val
+        if fnt:
+            cell.font = fnt
+        if fmt_code:
+            cell.number_format = fmt_code
+        cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
+        return cell
+
+    if len(hist) <= 1:
+        paint(cum, 12, 10, PAGE)
+        for col, width in {1: 2.0, 2: 14, 3: 14, 4: 14, 5: 14, 6: 14, 7: 14, 8: 2.0}.items():
+            cum.column_dimensions[get_column_letter(col)].width = width
+        cum.row_dimensions[1].height = 10
+        c_fill(2, 2, 2, 7, PAGE, font(10, color=MUTED), "跨月累计")
+        cum.row_dimensions[2].height = 16
+        c_fill(3, 2, 3, 7, PAGE, font(22, True, INK), f"{view.year} 年累计")
+        cum.row_dimensions[3].height = 30
+        cum.row_dimensions[4].height = 8
+        c_fill(5, 2, 5, 7, PAPER, font(11, color=MUTED), "  从下个月起，这里会显示每月变化")
+        cum.row_dimensions[5].height = 32
+        cum.freeze_panes = "A4"
+        cum.page_setup.orientation = "landscape"
+        cum.page_setup.paperSize = cum.PAPERSIZE_A4
+        cum.page_setup.horizontalCentered = True
+        cum.print_options.horizontalCentered = True
+        cum.page_margins = PageMargins(left=0.35, right=0.35, top=0.35, bottom=0.30, header=0, footer=0)
+        cum.print_area = "A1:H7"
+        _disable_fit(cum)
+        return cum
+
+    year_hist = [m for m in hist if m.year == view.year] or [view]
+    ytd_income = sum((m.income for m in year_hist), Decimal("0.00"))
+    ytd_expense = sum((m.expense for m in year_hist), Decimal("0.00"))
+    ytd_surplus = ytd_income - ytd_expense
+    ytd_months = len(year_hist)
+
+    tot_col = 4 + len(hist)
+    max_content_col = max(12, tot_col)
+    paint(cum, max(60, 42 + len(hist)), max_content_col + 2, PAGE)
+
+    cum.column_dimensions["A"].width = 2.0
+    cum.column_dimensions["B"].width = 11.5
+    cum.column_dimensions["C"].width = 13.0
+    for col in range(4, max_content_col + 1):
+        cum.column_dimensions[get_column_letter(col)].width = 12.0 if col <= 7 else 11.0
+    cum.column_dimensions[get_column_letter(max_content_col + 1)].width = 2.0
+
+    # Header (rows 1-4, repeated as sheet-local print titles)
+    cum.row_dimensions[1].height = 10
+    c_fill(2, 2, 2, max_content_col, PAGE, font(10, color=MUTED), "跨月累计")
+    cum.row_dimensions[2].height = 16
+    c_fill(3, 2, 3, max_content_col, PAGE, font(22, True, INK), f"{view.year} 年累计")
+    cum.row_dimensions[3].height = 30
+    subtitle = f"已整理 {len(hist)} 个月（{hist[0].month} 至 {hist[-1].month}）。本页由程序按各月已确认数据自动汇总，请勿直接修改。"
+    c_fill(4, 2, 4, max_content_col, PAGE, font(9, color=MUTED), subtitle)
+    cum.row_dimensions[4].height = 18
+    cum.row_dimensions[5].height = 8
+
+    # 4 KPI cards (rows 6-9)
+    month_hint = f"累计共 {len(hist)} 个月" if len(hist) != ytd_months else f"{year_hist[0].month_number}–{year_hist[-1].month_number} 月"
+    kpi_cards = [
+        (2, 4, "今年收入合计（元）", float(ytd_income), "#,##0.00", INCOME, INCOME_BG, f"{view.year} 年已确认收入"),
+        (5, 7, "今年净支出合计（元）", float(ytd_expense), "#,##0.00", EXPENSE, EXPENSE_BG, f"{view.year} 年已确认净支出"),
+        (8, 10, "今年结余合计（元）", float(ytd_surplus), "#,##0.00", SURPLUS, SURPLUS_BG, "不含待确认金额"),
+        (11, 12, "已整理月数", ytd_months, '0" 个月"', PENDING, PENDING_BG, month_hint),
+    ]
+    for c1, c2, label, val, num_fmt, fg, bg, hint in kpi_cards:
+        c_fill(6, c1, 6, c2, bg)
+        c_fill(7, c1, 7, c2, bg, font(9, color=fg), "  " + label)
+        c_fill(8, c1, 8, c2, bg, font(18, True, fg), val, num_fmt)
+        cum.cell(8, c1).alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        c_fill(9, c1, 9, c2, bg, font(8, color=MUTED), "  " + hint)
+    cum.row_dimensions[6].height = 8
+    cum.row_dimensions[7].height = 15
+    cum.row_dimensions[8].height = 24
+    cum.row_dimensions[9].height = 16
+    cum.row_dimensions[10].height = 10
+
+    # Section 1: Monthly table (cols B-F) + Native chart (cols H-L)
+    c_fill(11, 2, 11, 6, PAGE, font(13, True, INK), "各月收支变化")
+    c_fill(11, 8, 11, 12, PAGE, font(13, True, INK), "收入与净支出走势")
+    cum.row_dimensions[11].height = 20
+
+    m_headers = ["月份", "收入（元）", "净支出（元）", "结余（元）", "待确认笔数"]
+    for idx, text in enumerate(m_headers, 2):
+        cell = cum.cell(12, idx, text)
+        cell.font = font(9, True, "FFFFFF")
+        cell.fill = fill(HEADER)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = THIN
+    cum.row_dimensions[12].height = 20
+
+    m_first = 13
+    for offset, mv in enumerate(hist):
+        row = m_first + offset
+        bg = PAPER if offset % 2 == 0 else CHIP
+        row_vals = [
+            (mv.month, None, INK, "center"),
+            (float(mv.income), "#,##0.00", INCOME, "right"),
+            (float(mv.expense), "#,##0.00", EXPENSE, "right"),
+            (float(mv.surplus), "#,##0.00", SURPLUS, "right"),
+            (len(mv.pending), "0", PENDING if mv.pending else MUTED, "right"),
+        ]
+        for col_idx, (val, num_fmt, fg, align) in enumerate(row_vals, 2):
+            cell = cum.cell(row, col_idx, val)
+            cell.font = font(9, color=fg)
+            cell.fill = fill(bg)
+            cell.border = THIN
+            cell.alignment = Alignment(horizontal=align, vertical="center")
+            if num_fmt:
+                cell.number_format = num_fmt
+        cum.row_dimensions[row].height = 19
+    m_last = m_first + len(hist) - 1
+
+    m_total_row = m_last + 1
+    tot_income_all = sum((m.income for m in hist), Decimal("0.00"))
+    tot_expense_all = sum((m.expense for m in hist), Decimal("0.00"))
+    tot_surplus_all = tot_income_all - tot_expense_all
+    tot_pending_all = sum(len(m.pending) for m in hist)
+    total_vals = [
+        ("合计", None, INK, "center"),
+        (float(tot_income_all), "#,##0.00", INCOME, "right"),
+        (float(tot_expense_all), "#,##0.00", EXPENSE, "right"),
+        (float(tot_surplus_all), "#,##0.00", SURPLUS, "right"),
+        (tot_pending_all, "0", PENDING if tot_pending_all else MUTED, "right"),
+    ]
+    for col_idx, (val, num_fmt, fg, align) in enumerate(total_vals, 2):
+        cell = cum.cell(m_total_row, col_idx, val)
+        cell.font = font(9, True, fg)
+        cell.fill = fill(SURPLUS_BG)
+        cell.border = THIN
+        cell.alignment = Alignment(horizontal=align, vertical="center")
+        if num_fmt:
+            cell.number_format = num_fmt
+    cum.row_dimensions[m_total_row].height = 20
+
+    # Native clustered column chart of 收入 / 净支出 by month
+    trend = BarChart()
+    trend.type = "col"
+    trend.style = 10
+    trend.title = None
+    trend.y_axis.title = None
+    trend.y_axis.majorGridlines = None
+    trend.legend = Legend()
+    trend.legend.position = "b"
+    trend.add_data(Reference(cum, min_col=3, min_row=12, max_col=4, max_row=m_last), titles_from_data=True)
+    trend.set_categories(Reference(cum, min_col=2, min_row=m_first, max_row=m_last))
+    trend.gapWidth = 70
+    month_labels = [m.month for m in hist]
+    trend.series[0].cat = _str_cats(f"'累计'!$B${m_first}:$B${m_last}", month_labels)
+    trend.series[0].val = _num_vals(f"'累计'!$C${m_first}:$C${m_last}", [float(m.income) for m in hist])
+    trend.series[0].graphicalProperties = GraphicalProperties(solidFill=INCOME, ln=LineProperties(noFill=True))
+    trend.series[0].tx = SeriesLabel(v="收入")
+    trend.series[1].cat = _str_cats(f"'累计'!$B${m_first}:$B${m_last}", month_labels)
+    trend.series[1].val = _num_vals(f"'累计'!$D${m_first}:$D${m_last}", [float(m.expense) for m in hist])
+    trend.series[1].graphicalProperties = GraphicalProperties(solidFill=EXPENSE, ln=LineProperties(noFill=True))
+    trend.series[1].tx = SeriesLabel(v="净支出")
+    trend.x_axis.tickLblSkip = 1
+    trend.graphical_properties = no_line()
+    chart_bottom = max(m_total_row, 23)
+    trend.anchor = TwoCellAnchor(
+        editAs="twoCell",
+        _from=AnchorMarker(col=7, colOff=0, row=11, rowOff=0),
+        to=AnchorMarker(col=12, colOff=0, row=chart_bottom, rowOff=0),
+    )
+    cum.add_chart(trend)
+    for r in range(m_total_row + 1, chart_bottom + 2):
+        if cum.row_dimensions[r].height is None:
+            cum.row_dimensions[r].height = 16
+
+    # Section 2: Category-by-month table (expense categories with emoji + months + 合计)
+    cat_start = chart_bottom + 2
+    c_fill(cat_start, 2, cat_start, max_content_col, PAGE, font(13, True, INK), "各月分类支出（元）")
+    cum.row_dimensions[cat_start].height = 20
+
+    cat_hdr_row = cat_start + 1
+    cat_headers = ["", "分类"] + [m.month for m in hist] + ["合计"]
+    for idx, text in enumerate(cat_headers, 2):
+        cell = cum.cell(cat_hdr_row, idx, text)
+        cell.font = font(9, True, "FFFFFF")
+        cell.fill = fill(HEADER)
+        cell.alignment = Alignment(horizontal="center" if idx != 3 else "left", vertical="center")
+        cell.border = THIN
+    cum.row_dimensions[cat_hdr_row].height = 20
+
+    month_exp_maps = [dict(m.expense_categories()) for m in hist]
+    cat_rows_data = []
+    for order_idx, name in enumerate(EXPENSE_NAMES):
+        per_month = [emap.get(name, Decimal("0.00")) for emap in month_exp_maps]
+        cat_total = sum(per_month, Decimal("0.00"))
+        cat_rows_data.append((name, per_month, cat_total, order_idx))
+    cat_rows_data.sort(key=lambda item: (-item[2], item[3]))
+
+    cat_first = cat_hdr_row + 1
+    for offset, (name, per_month, cat_total, _order) in enumerate(cat_rows_data):
+        row = cat_first + offset
+        bg = PAPER if offset % 2 == 0 else CHIP
+        icon_cell = cum.cell(row, 2, emoji(name))
+        icon_cell.font = font(12)
+        icon_cell.fill = fill(bg)
+        icon_cell.border = THIN
+        icon_cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        name_cell = cum.cell(row, 3, name)
+        name_cell.font = font(9, color=INK)
+        name_cell.fill = fill(bg)
+        name_cell.border = THIN
+        name_cell.alignment = Alignment(horizontal="left", vertical="center")
+
+        for m_offset, val in enumerate(per_month):
+            cell = cum.cell(row, 4 + m_offset, float(val))
+            cell.font = font(9, color=INK if val != 0 else MUTED)
+            cell.fill = fill(bg)
+            cell.border = THIN
+            cell.number_format = "#,##0.00"
+            cell.alignment = Alignment(horizontal="right", vertical="center")
+
+        sum_cell = cum.cell(row, tot_col, float(cat_total))
+        sum_cell.font = font(9, True, INK)
+        sum_cell.fill = fill(bg)
+        sum_cell.border = THIN
+        sum_cell.number_format = "#,##0.00"
+        sum_cell.alignment = Alignment(horizontal="right", vertical="center")
+        cum.row_dimensions[row].height = 19
+
+    cat_last = cat_first + len(cat_rows_data) - 1
+    cat_total_row = cat_last + 1
+    cum.cell(cat_total_row, 2, "").fill = fill(EXPENSE_BG)
+    cum.cell(cat_total_row, 2).border = THIN
+    lbl_cell = cum.cell(cat_total_row, 3, "合计")
+    lbl_cell.font = font(9, True, EXPENSE)
+    lbl_cell.fill = fill(EXPENSE_BG)
+    lbl_cell.border = THIN
+    lbl_cell.alignment = Alignment(horizontal="left", vertical="center")
+    for m_offset, mv in enumerate(hist):
+        cell = cum.cell(cat_total_row, 4 + m_offset, float(mv.expense))
+        cell.font = font(9, True, EXPENSE)
+        cell.fill = fill(EXPENSE_BG)
+        cell.border = THIN
+        cell.number_format = "#,##0.00"
+        cell.alignment = Alignment(horizontal="right", vertical="center")
+    grand_cell = cum.cell(cat_total_row, tot_col, float(tot_expense_all))
+    grand_cell.font = font(9, True, EXPENSE)
+    grand_cell.fill = fill(EXPENSE_BG)
+    grand_cell.border = THIN
+    grand_cell.number_format = "#,##0.00"
+    grand_cell.alignment = Alignment(horizontal="right", vertical="center")
+    cum.row_dimensions[cat_total_row].height = 20
+
+    tot_letter = get_column_letter(tot_col)
+    cum.conditional_formatting.add(
+        f"{tot_letter}{cat_first}:{tot_letter}{cat_last}",
+        DataBarRule(start_type="num", start_value=0, end_type="max", color=EXPENSE, showValue=True, minLength=0, maxLength=100),
+    )
+
+    cum.freeze_panes = "A5"
+    cum.print_title_rows = "1:4"
+    cum.page_setup.orientation = "landscape"
+    cum.page_setup.paperSize = cum.PAPERSIZE_A4
+    cum.page_setup.horizontalCentered = True
+    cum.print_options.horizontalCentered = True
+    cum.page_margins = PageMargins(left=0.35, right=0.35, top=0.35, bottom=0.30, header=0, footer=0)
+    cum.print_area = f"A1:{get_column_letter(max_content_col + 1)}{cat_total_row + 1}"
+    _disable_fit(cum)
+    return cum
