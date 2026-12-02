@@ -13,7 +13,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from insights import EMPTY_INSIGHTS_TEXT, INSIGHTS_TITLE, compute_insights
 from month_view import MonthView, compared, fmt
+from questions import format_pending_item
 from taxonomy import color, emoji, kind
 
 PAGE = (246, 241, 234)
@@ -106,9 +108,15 @@ def _round(draw, box, radius, fill):
     draw.rounded_rectangle(tuple(v * SCALE for v in box), radius * SCALE, fill=fill)
 
 
-def render_share(view: MonthView) -> Image.Image:
+def render_share(
+    view: MonthView,
+    *,
+    insights: list[dict] | None = None,
+    history: list[MonthView] | None = None,
+) -> Image.Image:
+    facts = compute_insights(view, history=history) if insights is None else list(insights)[:3]
     # Height is settled after a measure pass into an oversized canvas, then cropped.
-    est_height = max(2200, 1400 + len(view.expense_categories()) * 45 + len(view.members) * 80)
+    est_height = max(2400, 1600 + len(view.expense_categories()) * 45 + len(view.members) * 80)
     image = Image.new("RGB", (WIDTH * SCALE, est_height * SCALE), PAGE)
     draw = ImageDraw.Draw(image)
     title = _font(32, True)
@@ -173,9 +181,32 @@ def render_share(view: MonthView) -> Image.Image:
         _round(draw, (20, y, 370, y + 64), 16, PENDING_BG)
         pending_title = "待确认 · 未计入净支出" if len(view.pending) == 1 else f"待确认 · 未计入净支出（共 {len(view.pending)} 笔）"
         text(32, y + 8, pending_title, tiny, PENDING)
-        text(32, y + 26, f"{txn.date[5:]}  {txn.member}  「{txn.merchant}」  {fmt(txn.amount)} 元", body, INK)
-        text(32, y + 44, (txn.note or "用途还没确认") + " · " + txn.source, micro, MUTED)
+        item = format_pending_item(
+            date=txn.date, source=txn.source, amount=txn.amount, member=txn.member, merchant=txn.merchant,
+        )
+        text(32, y + 26, item, body, INK)
+        extra = f"另有 {len(view.pending) - 1} 笔" if len(view.pending) > 1 else "未计入本月净支出"
+        text(32, y + 44, extra, micro, MUTED)
         y += 76
+
+    # Insights card: 这个月值得注意的 3 件事
+    wrapped_facts: list[tuple[list[str], tuple[int, int, int]]] = []
+    if facts:
+        for idx, fact in enumerate(facts, 1):
+            wrapped_facts.append((_wrap(f"{idx}. {fact['text']}", tiny, 318 * SCALE), INK))
+    else:
+        wrapped_facts.append((_wrap(EMPTY_INSIGHTS_TEXT, tiny, 318 * SCALE), MUTED))
+    total_lines = sum(len(chunks) for chunks, _c in wrapped_facts)
+    insights_h = 46 + total_lines * 16 + max(0, len(wrapped_facts) - 1) * 4 + 10
+    _round(draw, (20, y, 370, y + insights_h), 20, PAPER)
+    text(36, y + 14, INSIGHTS_TITLE, section, INK)
+    iy = y + 40
+    for chunks, color_rgb in wrapped_facts:
+        for chunk in chunks:
+            text(36, iy, chunk, tiny, color_rgb)
+            iy += 16
+        iy += 4
+    y += insights_h + 12
 
     categories = view.expense_categories()
     block_h = 230 + max(len(categories), 1) * 40
@@ -298,15 +329,25 @@ def _donut(draw, cx, cy, radius, categories):
     draw.ellipse(((cx - hole) * SCALE, (cy - hole) * SCALE, (cx + hole) * SCALE, (cy + hole) * SCALE), fill=PAPER)
 
 
-def png_bytes(view: MonthView) -> bytes:
-    image = render_share(view)
+def png_bytes(
+    view: MonthView,
+    *,
+    insights: list[dict] | None = None,
+    history: list[MonthView] | None = None,
+) -> bytes:
+    image = render_share(view, insights=insights, history=history)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=False)
     return buffer.getvalue()
 
 
-def pdf_bytes(view: MonthView) -> bytes:
-    image = render_share(view).convert("RGB")
+def pdf_bytes(
+    view: MonthView,
+    *,
+    insights: list[dict] | None = None,
+    history: list[MonthView] | None = None,
+) -> bytes:
+    image = render_share(view, insights=insights, history=history).convert("RGB")
     buffer = io.BytesIO()
     image.save(buffer, format="PDF", resolution=144.0)
     # Pillow stamps the current time. Pin it so a repeat export is the same file.

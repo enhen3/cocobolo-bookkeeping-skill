@@ -6,9 +6,9 @@
 
 ## 获取与安装
 
-家里人请按 [给家里人的说明](../README.md) 使用作者提供的 **skill-install 安装包**（`household-ledger-skill-preview.zip` 或发布说明里的那一份）：解压到空文件夹后，第一层必须直接能看到 `SKILL.md`，再把这个文件夹导入 WorkBuddy 或豆包工作（本地电脑模式）。安装包不含 `tests/` 和 `.github/`。
+普通家庭用户请直接看 [给家里人的说明](../README.md) 顶部的安装包下载链接（`household-ledger-skill-preview.zip`），解压到第一层能直接看到 `SKILL.md` 的空文件夹后导入 WorkBuddy 或豆包工作（本地电脑模式）。安装包不含 `tests/` 和 `.github/`。
 
-维护者如需完整源码，再从 [GitHub 源码仓库](https://github.com/enhen3/cocobolo-bookkeeping-skill) 点击 **Code → Download ZIP**。GitHub 会解压出带分支名的目录（在 `main` 上通常是 `cocobolo-bookkeeping-skill-main`），确认这个目录直接包含 `SKILL.md`、`scripts/`、`references/`、`examples/` 和 `requirements.txt`。将整个目录改名为 `household-ledger-skill` 后放到对应Agent项目目录，不要只复制SKILL.md，也不要重复嵌套一层仓库目录。
+维护者要完整源码时才用 [GitHub 源码仓库](https://github.com/enhen3/cocobolo-bookkeeping-skill) 页面上的 **Code → Download ZIP**。GitHub 会解压出带分支名的目录（在 `main` 上通常是 `cocobolo-bookkeeping-skill-main`），确认这个目录直接包含 `SKILL.md`、`scripts/`、`references/`、`examples/` 和 `requirements.txt`。将整个目录改名为 `household-ledger-skill` 后放到对应Agent项目目录，不要只复制SKILL.md，也不要重复嵌套一层仓库目录。
 
 以已实测的Codex项目安装为例，最终路径是 **项目/.agents/skills/household-ledger-skill/SKILL.md**。在该项目中打开新会话，再使用下方“第一句话”和独立venv命令。其他Agent放置方式见表格；目录规范可适配不等于宿主实测通过。
 

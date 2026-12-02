@@ -129,9 +129,18 @@ def materialize_sources(view, directory: Path) -> list[dict]:
     return parsed_keys
 
 
-def export_month(view, output: Path) -> dict:
+def export_month(
+    view,
+    output: Path,
+    *,
+    warnings: list[str] | tuple[str, ...] = (),
+    auto_categorized: list[dict] | tuple[dict, ...] = (),
+    excluded_non_spending: int = 0,
+    history: list | None = None,
+) -> dict:
     from export_share import pdf_bytes, png_bytes
     from export_workbook import workbook_bytes
+    from insights import EMPTY_INSIGHTS_TEXT, INSIGHTS_TITLE, compute_insights
     output = safe_output(output)
     output.mkdir(parents=True, exist_ok=True)
     rows = ledger_rows(view)
@@ -140,17 +149,33 @@ def export_month(view, output: Path) -> dict:
     build_ledger(rows, config, ledger_path)
     report_path = write_report(ledger_path, view.month, config, output / "机器报告")
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    workbook = immutable_write(output / "月报.xlsx", workbook_bytes(view))
-    png = immutable_write(output / "分享.png", png_bytes(view))
-    pdf = immutable_write(output / "分享.pdf", pdf_bytes(view))
-    note = immutable_write(output / "核对说明.txt", (
+    facts = compute_insights(view, history=history)
+    workbook = immutable_write(output / "月报.xlsx", workbook_bytes(view, history=history, insights=facts))
+    png = immutable_write(output / "分享.png", png_bytes(view, insights=facts, history=history))
+    pdf = immutable_write(output / "分享.pdf", pdf_bytes(view, insights=facts, history=history))
+    note_text = (
         f"{view.title}\n"
         f"收入 {report['net_income']} 元，已确认净支出 {report['net_expenses']} 元，"
         f"结余 {money(D(report['net_income']) - D(report['net_expenses']))} 元。\n"
         f"待确认 {report['pending']} 笔，没有算进净支出。\n"
-        "打开月报.xlsx 看总览和明细。发给家人用分享.png 或分享.pdf。\n"
+        "打开月报.xlsx 看总览、明细、分类汇总和累计。发给家人用分享.png 或分享.pdf。\n"
         "这是整理结果，不是银行对账单，也不是正式会计账。\n"
-    ).encode("utf-8"))
+    )
+    note_text += f"\n{INSIGHTS_TITLE}：\n"
+    if facts:
+        note_text += "".join(f"- {item['text']}\n" for item in facts)
+    else:
+        note_text += f"- {EMPTY_INSIGHTS_TEXT}\n"
+    if excluded_non_spending:
+        note_text += f"\n已跳过内部划转/代付/借款 {excluded_non_spending} 笔，未计入收支。\n"
+    if warnings:
+        note_text += "\n提醒：\n" + "".join(f"- {item}\n" for item in warnings)
+    if auto_categorized:
+        note_text += "\n按你之前的习惯自动归了这几笔：\n" + "".join(
+            f"- {item['date']} | {item['merchant']} | {item['amount']} 元 | {item['category']}\n"
+            for item in auto_categorized
+        )
+    note = immutable_write(output / "核对说明.txt", note_text.encode("utf-8"))
     return {
         "ok": True,
         "synthetic_only": view.fictional,
@@ -161,6 +186,7 @@ def export_month(view, output: Path) -> dict:
         "pending_count": report["pending"],
         "pending_amount": money(view.pending_amount),
         "close_status": report["close_status"],
+        "insights": facts,
         "workbook": str(workbook),
         "share_png": str(png),
         "share_pdf": str(pdf),
@@ -197,6 +223,24 @@ def main(argv=None) -> int:
     boot.add_argument("--data-dir", type=Path, required=True)
     boot.add_argument("--consent-install-python", action="store_true")
     commands.add_parser("doctor")
+    monthly = commands.add_parser("month")
+    monthly.add_argument("--data-dir", type=Path, required=True)
+    monthly.add_argument("--month", required=True)
+    monthly.add_argument("--inputs", type=Path, nargs="+", action="extend", required=True)
+    monthly.add_argument("--answers", type=Path, default=None)
+    monthly.add_argument("--member", action="append", default=[])
+    monthly.add_argument("--password", action="append", default=[])
+    next_monthly = commands.add_parser("next-month")
+    next_monthly.add_argument("--data-dir", type=Path, required=True)
+    next_monthly.add_argument("--month", default=None)
+    next_monthly.add_argument("--inputs", type=Path, nargs="+", action="extend", required=True)
+    next_monthly.add_argument("--answers", type=Path, default=None)
+    next_monthly.add_argument("--member", action="append", default=[])
+    next_monthly.add_argument("--password", action="append", default=[])
+    forgotten = commands.add_parser("forget")
+    forgotten.add_argument("--data-dir", type=Path, required=True)
+    forgotten.add_argument("--merchant", required=True)
+    forgotten.add_argument("--direction", choices=["expense", "income"], default=None)
     args = parser.parse_args(argv)
     if args.command == "demo":
         return _print(demo(args.output))
@@ -216,6 +260,57 @@ def main(argv=None) -> int:
         result = doctor()
         result["ok"] = bool(result["ready"])
         return _print(result)
+    if args.command == "month":
+        from pipeline import PipelineError, run_month_pipeline
+        try:
+            return _print(run_month_pipeline(
+                data_dir=args.data_dir,
+                month=args.month,
+                inputs=args.inputs,
+                answers_path=args.answers,
+                member_flags=args.member,
+                password_flags=args.password,
+            ))
+        except PipelineError as exc:
+            return _print(exc.to_payload())
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            return _print({
+                "ok": False,
+                "action": "error",
+                "error": f"整理账单时遇到问题：{exc}",
+                "what_you_can_do": "请检查账单文件路径、格式和数据目录权限后重试。",
+            })
+    if args.command == "next-month":
+        from pipeline import PipelineError, run_next_month_pipeline
+        try:
+            return _print(run_next_month_pipeline(
+                data_dir=args.data_dir,
+                month=args.month,
+                inputs=args.inputs,
+                answers_path=args.answers,
+                member_flags=args.member,
+                password_flags=args.password,
+            ))
+        except PipelineError as exc:
+            return _print(exc.to_payload())
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            return _print({
+                "ok": False,
+                "action": "error",
+                "error": f"整理账单时遇到问题：{exc}",
+                "what_you_can_do": "请检查账单文件路径、格式和数据目录权限后重试。",
+            })
+    if args.command == "forget":
+        import memory
+        try:
+            return _print(memory.forget(args.data_dir, args.merchant, direction=args.direction))
+        except (ValueError, OSError) as exc:
+            return _print({
+                "ok": False,
+                "action": "error",
+                "error": str(exc),
+                "what_you_can_do": "请确认数据目录和商户名称后重试。",
+            })
     from bootstrap import ensure
     result = ensure(args.data_dir, ROOT / "requirements.txt", consent_install_python=args.consent_install_python)
     result["ok"] = result.get("action") == "ready"

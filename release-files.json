@@ -10,11 +10,15 @@
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "COPYRIGHT.txt",
+    "INSTALL_FOR_AI.md",
     "LICENSE.txt",
     "README.md",
     "SECURITY.md",
     "SKILL.md",
     "distribution.json",
+    "docs/images/cumulative.jpg",
+    "docs/images/overview.jpg",
+    "docs/images/share.jpg",
     "examples/README.md",
     "examples/config.json",
     "examples/demo_2026_11.json",
@@ -116,12 +120,16 @@
     "scripts/export_share.py",
     "scripts/export_workbook.py",
     "scripts/first_run.py",
+    "scripts/history.py",
+    "scripts/insights.py",
     "scripts/ledger.py",
     "scripts/maintain.py",
+    "scripts/memory.py",
     "scripts/month_view.py",
     "scripts/parse_cmb.py",
     "scripts/parsers/__init__.py",
     "scripts/parsers/banks.py",
+    "scripts/pipeline.py",
     "scripts/presentation.py",
     "scripts/questions.py",
     "scripts/reconcile.py",
@@ -133,6 +141,8 @@
     "scripts/utf8io.py",
     "scripts/visualize.py",
     "tests/test_distribution.py",
+    "tests/test_history_insights.py",
+    "tests/test_month_pipeline.py",
     "tests/test_presentation.py",
     "tests/test_reliability.py",
     "tests/test_safety.py",
@@ -141,6 +151,21 @@
     "tests/test_workflow.py"
   ],
   "reviewed_images": {
+    "docs/images/cumulative.jpg": {
+      "sha256": "e1c7cd89fd769382b74aeac46cfd4040d8b09c6766d7bf6a0cb098571700d800",
+      "format": "JPEG",
+      "synthetic": true
+    },
+    "docs/images/overview.jpg": {
+      "sha256": "826cb63aa3874bdf2ac11ad0f3b2d1c2d746f2528ef85e7be9a620ee7d7840e2",
+      "format": "JPEG",
+      "synthetic": true
+    },
+    "docs/images/share.jpg": {
+      "sha256": "6b180e9c86df04f9f907828ff30ad6f8f9d75e372fa68adc69274f033aa059df",
+      "format": "JPEG",
+      "synthetic": true
+    },
     "references/images/fava-income-statement.jpg": {
       "sha256": "5a39c38ed7ab77e4f12a34e997b5d5d2834f1f9c8acc8706e1469735eb79a3a7",
       "format": "JPEG",
