@@ -36,6 +36,9 @@ RED_EXCLUDED = frozenset({
     ".github/workflows/verify.yml",
     ".github/ISSUE_TEMPLATE/config.yml",
     ".gitignore",
+    "docs/images/cumulative.jpg",
+    "docs/images/overview.jpg",
+    "docs/images/share.jpg",
     "references/images/fava-income-statement.jpg",
 })
 SKILL_INSTALL_EXCLUDED = frozenset({

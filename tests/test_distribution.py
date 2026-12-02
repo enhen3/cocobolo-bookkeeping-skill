@@ -15,13 +15,28 @@ import maintain
 
 class DistributionTests(unittest.TestCase):
     def test_unreviewed_or_changed_image_is_rejected(self):
-        name = "references/images/example.jpg"
-        raw = b"\xff\xd8\xff" + b"synthetic-test-image" + b"\xff\xd9"
-        proof = {"reviewed_images": {name: {"sha256": hashlib.sha256(raw).hexdigest(), "format": "JPEG", "synthetic": True}}}
-        self.assertEqual(maintain.scan_content(name, raw, proof), [])
-        self.assertIn("unverified_documentation_image", maintain.scan_content(name, raw + b"changed", proof))
-        with self.assertRaises(UnicodeDecodeError):
-            maintain.scan_content(name, raw, {})
+        for name in ("references/images/example.jpg", "docs/images/example.jpg"):
+            raw = b"\xff\xd8\xff" + b"synthetic-test-image" + b"\xff\xd9"
+            proof = {"reviewed_images": {name: {"sha256": hashlib.sha256(raw).hexdigest(), "format": "JPEG", "synthetic": True}}}
+            self.assertEqual(maintain.scan_content(name, raw, proof), [])
+            self.assertIn("unverified_documentation_image", maintain.scan_content(name, raw + b"changed", proof))
+            with self.assertRaises(UnicodeDecodeError):
+                maintain.scan_content(name, raw, {})
+
+    def test_readme_download_contract_and_preview_images(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip",
+            text,
+        )
+        self.assertIn("https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest", text)
+        self.assertIn("Code → Download ZIP", text)
+        manifest = json.loads((ROOT / "release-files.json").read_text(encoding="utf-8"))
+        for img in ("docs/images/overview.jpg", "docs/images/cumulative.jpg", "docs/images/share.jpg"):
+            self.assertIn(img, text)
+            self.assertIn(img, manifest["files"])
+            self.assertIn(img, manifest["reviewed_images"])
+            self.assertTrue((ROOT / img).is_file())
 
     def test_image_review_cannot_hide_text_or_non_documentation_files(self):
         raw = b"synthetic secret text"

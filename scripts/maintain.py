@@ -39,7 +39,7 @@ def scan_content(name, raw, manifest, deny=()):
     """Only explicitly reviewed, hash-pinned JPEG documentation is non-text."""
     reviewed = manifest.get("reviewed_images", {}).get(name)
     if reviewed is not None:
-        if (not name.startswith("references/images/") or not name.endswith(".jpg")
+        if (not name.startswith(("references/images/", "docs/images/")) or not name.endswith(".jpg")
                 or reviewed.get("format") != "JPEG" or reviewed.get("synthetic") is not True
                 or not raw.startswith(b"\xff\xd8\xff") or not raw.endswith(b"\xff\xd9")
                 or hashlib.sha256(raw).hexdigest() != reviewed.get("sha256")):

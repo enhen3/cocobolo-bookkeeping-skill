@@ -15,6 +15,9 @@
     "SECURITY.md",
     "SKILL.md",
     "distribution.json",
+    "docs/images/cumulative.jpg",
+    "docs/images/overview.jpg",
+    "docs/images/share.jpg",
     "examples/README.md",
     "examples/config.json",
     "examples/demo_2026_11.json",
@@ -147,6 +150,21 @@
     "tests/test_workflow.py"
   ],
   "reviewed_images": {
+    "docs/images/cumulative.jpg": {
+      "sha256": "e1c7cd89fd769382b74aeac46cfd4040d8b09c6766d7bf6a0cb098571700d800",
+      "format": "JPEG",
+      "synthetic": true
+    },
+    "docs/images/overview.jpg": {
+      "sha256": "826cb63aa3874bdf2ac11ad0f3b2d1c2d746f2528ef85e7be9a620ee7d7840e2",
+      "format": "JPEG",
+      "synthetic": true
+    },
+    "docs/images/share.jpg": {
+      "sha256": "6b180e9c86df04f9f907828ff30ad6f8f9d75e372fa68adc69274f033aa059df",
+      "format": "JPEG",
+      "synthetic": true
+    },
     "references/images/fava-income-statement.jpg": {
       "sha256": "5a39c38ed7ab77e4f12a34e997b5d5d2834f1f9c8acc8706e1469735eb79a3a7",
       "format": "JPEG",
