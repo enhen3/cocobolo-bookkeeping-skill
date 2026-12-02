@@ -1,0 +1,483 @@
+{
+  "month": "2026-11",
+  "currency": "CNY",
+  "fictional": true,
+  "title_note": "虚构演示数据，不是真实账单。成员：我、爱人。来源示例：工商银行、招商银行、支付宝、微信支付。",
+  "members": [
+    "我",
+    "爱人"
+  ],
+  "owners": [
+    {
+      "id": "wo",
+      "label": "我",
+      "account": "Assets:Wo:Bank"
+    },
+    {
+      "id": "partner",
+      "label": "爱人",
+      "account": "Assets:Partner:Bank"
+    }
+  ],
+  "previous": {
+    "label": "10 月",
+    "income": "12000.00",
+    "expense": "8820.00",
+    "categories": {
+      "居住": "2500.00",
+      "餐饮": "3120.40",
+      "购物": "901.50",
+      "日用": "802.10",
+      "人情礼物": "200.00",
+      "娱乐": "620.00",
+      "教育": "0.00",
+      "通讯": "128.00",
+      "交通": "548.00",
+      "医疗": "0.00",
+      "工资收入": "12000.00",
+      "其他收入": "0.00"
+    }
+  },
+  "transactions": [
+    {
+      "id": "T20261105-01",
+      "date": "2026-11-05",
+      "member": "我",
+      "category": "工资收入",
+      "merchant": "示例科技有限公司",
+      "amount": "12000.00",
+      "source": "工商银行",
+      "note": "11 月工资",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261108-02",
+      "date": "2026-11-08",
+      "member": "爱人",
+      "category": "其他收入",
+      "merchant": "示例设计工作室",
+      "amount": "2500.00",
+      "source": "支付宝",
+      "note": "稿酬（虚构）",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261101-03",
+      "date": "2026-11-01",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例早餐铺",
+      "amount": "18.50",
+      "source": "微信支付",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261101-04",
+      "date": "2026-11-01",
+      "member": "爱人",
+      "category": "餐饮",
+      "merchant": "示例食堂",
+      "amount": "22.00",
+      "source": "微信支付",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261102-05",
+      "date": "2026-11-02",
+      "member": "我",
+      "category": "交通",
+      "merchant": "示例地铁",
+      "amount": "6.00",
+      "source": "工商银行",
+      "note": "交通卡充值分摊示例",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261102-06",
+      "date": "2026-11-02",
+      "member": "爱人",
+      "category": "日用",
+      "merchant": "示例超市",
+      "amount": "186.40",
+      "source": "微信支付",
+      "note": "米面油",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261103-07",
+      "date": "2026-11-03",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例外卖",
+      "amount": "142.80",
+      "source": "支付宝",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261103-08",
+      "date": "2026-11-03",
+      "member": "爱人",
+      "category": "通讯",
+      "merchant": "示例通讯公司",
+      "amount": "128.00",
+      "source": "招商银行",
+      "note": "套餐费",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261104-09",
+      "date": "2026-11-04",
+      "member": "我",
+      "category": "交通",
+      "merchant": "示例网约车",
+      "amount": "28.30",
+      "source": "支付宝",
+      "note": "加班回家",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261105-10",
+      "date": "2026-11-05",
+      "member": "爱人",
+      "category": "餐饮",
+      "merchant": "示例菜市场",
+      "amount": "186.20",
+      "source": "招商银行",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261106-11",
+      "date": "2026-11-06",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例面馆",
+      "amount": "38.00",
+      "source": "微信支付",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261106-12",
+      "date": "2026-11-06",
+      "member": "爱人",
+      "category": "购物",
+      "merchant": "示例服装店",
+      "amount": "299.00",
+      "source": "支付宝",
+      "note": "换季衣服",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261107-13",
+      "date": "2026-11-07",
+      "member": "我",
+      "category": "居住",
+      "merchant": "示例物业",
+      "amount": "250.00",
+      "source": "工商银行",
+      "note": "物业费",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261107-14",
+      "date": "2026-11-07",
+      "member": "我",
+      "category": "居住",
+      "merchant": "示例房东",
+      "amount": "2250.00",
+      "source": "工商银行",
+      "note": "房租（虚构）",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261108-15",
+      "date": "2026-11-08",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例咖啡",
+      "amount": "68.00",
+      "source": "微信支付",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261108-16",
+      "date": "2026-11-08",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例咖啡",
+      "amount": "-68.00",
+      "source": "微信支付",
+      "note": "当日退款，冲减原支出",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261109-17",
+      "date": "2026-11-09",
+      "member": "爱人",
+      "category": "医疗",
+      "merchant": "示例社区诊所",
+      "amount": "86.00",
+      "source": "微信支付",
+      "note": "感冒配药",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261110-18",
+      "date": "2026-11-10",
+      "member": "我",
+      "category": "日用",
+      "merchant": "示例日杂",
+      "amount": "47.60",
+      "source": "支付宝",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261111-19",
+      "date": "2026-11-11",
+      "member": "爱人",
+      "category": "交通",
+      "merchant": "示例公交",
+      "amount": "4.00",
+      "source": "招商银行",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261112-20",
+      "date": "2026-11-12",
+      "member": "爱人",
+      "category": "餐饮",
+      "merchant": "某某商店",
+      "amount": "320.00",
+      "source": "招商银行",
+      "note": "账单只有商户名，用途未确认",
+      "status": "待确认"
+    },
+    {
+      "id": "T20261113-21",
+      "date": "2026-11-13",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例外卖",
+      "amount": "155.00",
+      "source": "支付宝",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261114-22",
+      "date": "2026-11-14",
+      "member": "爱人",
+      "category": "人情礼物",
+      "merchant": "示例花店",
+      "amount": "280.00",
+      "source": "支付宝",
+      "note": "同事喜事（虚构）",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261115-23",
+      "date": "2026-11-15",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例火锅店",
+      "amount": "428.00",
+      "source": "微信支付",
+      "note": "周末聚餐",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261116-24",
+      "date": "2026-11-16",
+      "member": "爱人",
+      "category": "教育",
+      "merchant": "示例网课",
+      "amount": "200.00",
+      "source": "支付宝",
+      "note": "技能课（虚构）",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261117-25",
+      "date": "2026-11-17",
+      "member": "我",
+      "category": "交通",
+      "merchant": "示例地铁",
+      "amount": "50.00",
+      "source": "工商银行",
+      "note": "月度交通卡",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261118-26",
+      "date": "2026-11-18",
+      "member": "爱人",
+      "category": "日用",
+      "merchant": "示例超市",
+      "amount": "312.80",
+      "source": "微信支付",
+      "note": "一周采购",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261119-27",
+      "date": "2026-11-19",
+      "member": "我",
+      "category": "娱乐",
+      "merchant": "示例电影院",
+      "amount": "136.00",
+      "source": "微信支付",
+      "note": "两张票",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261120-28",
+      "date": "2026-11-20",
+      "member": "爱人",
+      "category": "人情礼物",
+      "merchant": "示例红包",
+      "amount": "400.00",
+      "source": "招商银行",
+      "note": "亲友随礼（虚构）",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261121-29",
+      "date": "2026-11-21",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例午餐",
+      "amount": "32.00",
+      "source": "支付宝",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261122-30",
+      "date": "2026-11-22",
+      "member": "爱人",
+      "category": "餐饮",
+      "merchant": "示例晚餐",
+      "amount": "174.50",
+      "source": "微信支付",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261123-31",
+      "date": "2026-11-23",
+      "member": "我",
+      "category": "购物",
+      "merchant": "示例电器配件",
+      "amount": "189.00",
+      "source": "支付宝",
+      "note": "虚构配件",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261124-32",
+      "date": "2026-11-24",
+      "member": "爱人",
+      "category": "日用",
+      "merchant": "示例药店日用",
+      "amount": "59.90",
+      "source": "微信支付",
+      "note": "洗手液等",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261125-33",
+      "date": "2026-11-25",
+      "member": "我",
+      "category": "交通",
+      "merchant": "示例网约车",
+      "amount": "35.00",
+      "source": "支付宝",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261126-34",
+      "date": "2026-11-26",
+      "member": "我",
+      "category": "娱乐",
+      "merchant": "示例书店咖啡",
+      "amount": "128.00",
+      "source": "微信支付",
+      "note": "下午茶",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261127-35",
+      "date": "2026-11-27",
+      "member": "爱人",
+      "category": "餐饮",
+      "merchant": "示例面馆",
+      "amount": "41.00",
+      "source": "支付宝",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261128-36",
+      "date": "2026-11-28",
+      "member": "我",
+      "category": "购物",
+      "merchant": "示例网上商城",
+      "amount": "668.20",
+      "source": "支付宝",
+      "note": "家居替换（虚构）",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261129-37",
+      "date": "2026-11-29",
+      "member": "爱人",
+      "category": "餐饮",
+      "merchant": "示例菜市场",
+      "amount": "168.40",
+      "source": "招商银行",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261129-38",
+      "date": "2026-11-29",
+      "member": "我",
+      "category": "娱乐",
+      "merchant": "示例运动馆",
+      "amount": "166.00",
+      "source": "微信支付",
+      "note": "场地费（虚构）",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261130-39",
+      "date": "2026-11-30",
+      "member": "我",
+      "category": "餐饮",
+      "merchant": "示例晚餐",
+      "amount": "163.00",
+      "source": "支付宝",
+      "note": "",
+      "status": "已确认"
+    },
+    {
+      "id": "T20261130-40",
+      "date": "2026-11-30",
+      "member": "爱人",
+      "category": "日用",
+      "merchant": "示例超市",
+      "amount": "319.30",
+      "source": "微信支付",
+      "note": "月末补货",
+      "status": "已确认"
+    }
+  ]
+}

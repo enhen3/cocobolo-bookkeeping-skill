@@ -1,10 +1,14 @@
 # 安装、首次试跑与排错细节
 
-首页提供最短入口；本页保留完整安装与自检说明。
+家里人用 WorkBuddy 或豆包工作时，不需要打开终端。助手应调用 `scripts/run_month.py`：先 `bootstrap`，再用 `demo` 或正式月份的导出。本页保留维护者和 CI 用的完整命令。
+
+默认依赖是 Beancount 3.2.3、pdfplumber 0.11.10、openpyxl 3.1.5、Pillow 13.0.0。可选查看器 Fava 1.30.16 写在 `requirements-fava.txt`，不在默认安装和默认 doctor 里。Python 需要 3.11、3.12 或 3.13。没有合适的解释器时，必须先得到用户明确同意，再在家庭账单文件夹里用 uv 安装，不要改系统 Python。
 
 ## 获取与安装
 
-官方领取入口：[GitHub 源码仓库](https://github.com/enhen3/cocobolo-bookkeeping-skill)。点击 **Code → Download ZIP**，解压 `cocobolo-bookkeeping-skill-main`，确认这个目录直接包含 `SKILL.md`、`scripts/`、`references/`、`examples/` 和 `requirements.txt`。将整个目录改名为 `household-ledger-skill` 后放到对应Agent项目目录，不要只复制SKILL.md，也不要重复嵌套一层仓库目录。
+家里人请按 [给家里人的说明](../README.md) 使用作者提供的 **skill-install 安装包**（`household-ledger-skill-preview.zip` 或发布说明里的那一份）：解压到空文件夹后，第一层必须直接能看到 `SKILL.md`，再把这个文件夹导入 WorkBuddy 或豆包工作（本地电脑模式）。安装包不含 `tests/` 和 `.github/`。
+
+维护者如需完整源码，再从 [GitHub 源码仓库](https://github.com/enhen3/cocobolo-bookkeeping-skill) 点击 **Code → Download ZIP**。GitHub 会解压出带分支名的目录（在 `main` 上通常是 `cocobolo-bookkeeping-skill-main`），确认这个目录直接包含 `SKILL.md`、`scripts/`、`references/`、`examples/` 和 `requirements.txt`。将整个目录改名为 `household-ledger-skill` 后放到对应Agent项目目录，不要只复制SKILL.md，也不要重复嵌套一层仓库目录。
 
 以已实测的Codex项目安装为例，最终路径是 **项目/.agents/skills/household-ledger-skill/SKILL.md**。在该项目中打开新会话，再使用下方“第一句话”和独立venv命令。其他Agent放置方式见表格；目录规范可适配不等于宿主实测通过。
 
@@ -12,7 +16,7 @@ Skill源码免费获取；模型订阅、Agent工具或API调用、网络和电�
 
 ## 要求与放置位置
 
-需要 Python **3.11 或 3.12**，以及能执行本地 Python 的 Agent。已验证 CLI 环境包括 Ubuntu 24.04 / macOS 14 的 Python 3.11、3.12，以及本地 macOS 27.0.1 的 Python 3.12.13；CI 通过不等于所有 Agent 宿主通过。宿主需允许读取所选 Skill、执行该 venv 的 Python，以及写入用户指定的合成目录；按宿主正常审批，不授予无关目录权限。首次安装依赖需要包源网络；依赖为 beancount 3.2.3、pdfplumber 0.11.10、openpyxl 3.1.5、Fava 1.30.16。浏览器展示需要宿主允许本机只读服务；服务固定绑定127.0.0.1，不需要飞书账号。传递依赖由安装器解析，实际版本应记录。
+CI 覆盖 Ubuntu 24.04、macOS 14 和 Windows Server 2022 上的 Python 3.11、3.12、3.13。CI 通过不等于 WorkBuddy 或豆包工作已经实测。宿主需允许读取所选 Skill、执行该专用环境的 Python，以及写入用户指定的合成目录。首次安装依赖需要包源网络，顺序是清华、阿里云、PyPI，并且只用二进制包。可选的本机图表仍固定绑定 127.0.0.1，不需要飞书账号，也不作为家庭月报。
 
 解压后确认包根目录直接有 SKILL.md，把**整个目录**放到对应宿主的项目级位置，保留 scripts、references、examples、tests 等目录：
 
@@ -27,7 +31,7 @@ Skill源码免费获取；模型订阅、Agent工具或API调用、网络和电�
 
 ## 对 Agent 说的第一句话
 
-> 使用 household-ledger-skill。先只用自带的虚构账单，检查 Python 与依赖，实际跑通首次导入、重复导入、复核、对账和中文月报。先确认源码目录、venv 解释器和仓库外的合成输出目录。不要读取真实账本，不改源码、不推送或发布。给我实际 Skill 路径、执行结果及月报。
+> 使用 Cocobolo_AI记账skill。先只用自带的虚构 2026 年 11 月，在我指定的文件夹里准备运行环境，生成月报工作簿、长图和 PDF。不要读取真实账单，不改源码、不推送。把三份文件的路径告诉我。
 
 这句话不授权宿主寻找私人账单或自动发布。若需要安装依赖，先说明安装位置与包源。不要把系统默认 python3 当成正确版本，也不要假设一次 activate 会传到下一次工具调用。
 
@@ -57,7 +61,7 @@ doctor 应为 ready=true。完整示例应有 synthetic_only=true、two_runs_byt
 
 失败先看 doctor、明确的格式错误和待核项。反馈提供候选版本、build_kind、Python/OS/Agent 版本、失败命令类别与脱敏错误类型；不要附真实账单、账户、商户明细、密钥、私人绝对路径或完整云端日志。不能因另一台机器 push/pull 成功就认定自己的安装通过。
 
-仅支持文档中列出的 CNY 银行 CSV、可提取文本的已知招行 PDF、支付宝 CSV、微信 XLSX；扫描 OCR、多币种、复杂分拆、跨月冲销、自动获取账单和生产迁移不在本版范围。详情见 [操作契约](workflow.md)、[首次配置](first-use.md)。
+家庭月报支持支付宝 CSV、微信 XLSX、可提取文字的招商银行 PDF，以及按公开说明编写的工商银行、建设银行、农业银行表格。中国银行和交通银行的加密 PDF 只在用户提供密码后继续，密码不会被猜测。扫描件不做文字识别。多币种、复杂分拆、跨月冲销、自动获取账单和生产迁移不在本版范围。详情见 [操作契约](workflow.md)、[首次配置](first-use.md)。
 
 脚本本地解析不意味着云端 Agent 不外传。Agent 读取的文件/工具输出可能进入其模型与日志服务。即使使用Codex CLI，只要它连接云端模型，Agent上下文仍可能外传；只有在本地终端直接运行账务脚本且不把真实输出发回云端，才能避免这一Agent路径。真实使用前明确宿主的数据去向，并优先使用合成样例或经审阅的最小字段；见 [隐私说明](privacy.md)。
 

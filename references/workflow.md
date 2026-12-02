@@ -2,7 +2,7 @@
 
 ## 运行前
 
-当前支持试用范围为 Python 3.11 或 3.12，按 README 安装 requirements.txt。所有命令的 SKILL_DIR、VENV_DIR 是用户确认的绝对路径，PRIVATE/RUN 是所有 Git 工作树之外的用户数据目录；新工具调用需重新给出变量或直接写完整路径，不依赖 CWD 或 activate。复制 examples/config.json 到仓库外的私有目录，填写 owners 与每个成员的 required_streams；缺一个来源应记录缺失，而不是从配置删除。currency 当前只支持 CNY。所有金额以十进制字符串表达；禁止 float、NaN、Infinity 和分以下金额。
+当前支持试用范围为 Python 3.11、3.12 或 3.13，按 README 安装 requirements.txt。家庭月报的入口是 scripts/run_month.py，不把 HTML 当主输出。所有命令的 SKILL_DIR、VENV_DIR 是用户确认的绝对路径，PRIVATE/RUN 是所有 Git 工作树之外的用户数据目录；新工具调用需重新给出变量或直接写完整路径，不依赖 CWD 或 activate。复制 examples/config.json 到仓库外的私有目录，填写 owners 与每个成员的 required_streams；缺一个来源应记录缺失，而不是从配置删除。currency 当前只支持 CNY。所有金额以十进制字符串表达；禁止 float、NaN、Infinity 和分以下金额。
 
 先按首次配置文档生成并确认 config.json。以下变量是虚构月份的路径示例；每次工具调用重新定义，并把路径和月份改为用户确认的值。PRIVATE 存放配置、规则和原件，RUN 是本次候选批次；以下规范化、复核、候选和月报始终使用同一个 RUN。
 

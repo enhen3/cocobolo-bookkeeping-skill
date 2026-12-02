@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0-preview.20261201 (family workbook)
+
+- Family-facing result is one Excel/WPS workbook per month, plus a share PNG and a PDF of the overview. The workbook follows the approved November sample: overview, editable detail rows with stable ids, and a category summary. Charts are not fit-to-page.
+- Keep Beancount 3.2.3 as the hidden candidate ledger. Fava stays optional and is no longer part of the default install or the default doctor check.
+- Add a parser entry for Alipay CSV, WeChat XLSX, CMB text PDFs, and synthetic table layouts for ICBC, CCB and ABC. Encrypted BOC and BoCom PDFs ask for a password. Scanned PDFs are reported and not OCR'd.
+- First run builds a private virtual environment from a host Python 3.11+, using binary wheels and the Tsinghua, Aliyun, then PyPI indexes. A user-level Python install happens only after an explicit yes, and only inside the household data folder.
+- Next month can read back category, note and status by transaction id. A broken workbook is skipped instead of guessed.
+- Docs for households, a security note, parser contribution steps, and issue templates. CI covers Ubuntu, macOS and Windows on Python 3.11–3.13.
+- Windows runs in UTF-8 mode. Text files stay LF so the pinned source hashes match a Windows checkout.
+- 2026-12-02: Fit all 10 「明细」 columns onto one landscape A4 width at 100% scale (still no `fitToPage`), wrap long merchant/note cells with dynamic row heights, and repeat rows 1–4 via sheet-local `Print_Titles` so headers never bleed onto 「总览」 or 「分类汇总」.
+- 2026-12-02: Remove the 200-row cap on 「明细」 validations/formatting and 「分类汇总」 pending totals, reject duplicate transaction ids on read-back, auto-detect GBK/GB18030 for Alipay/bank CSVs, validate calendar dates and split-column signs, support 3+ household members on the share image, reuse private standalone Python across bootstrap runs, and align prompt categories with the taxonomy.
+- 2026-12-02: Add the `skill-install` zip variant (`scripts/build_distribution.py --variant skill-install`) with `SKILL.md` at archive root, GPL notices preserved, and `tests/` + `.github/` excluded. README now tells ordinary users how to unzip that install package into a folder and import it in WorkBuddy or 豆包工作.
+
 ## 2026-11-05 — Cocobolo branding
 
 - Public repository and display title renamed to Cocobolo Bookkeeping Skill. Download, image, issue and maintenance links use the new repository.

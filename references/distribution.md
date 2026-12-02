@@ -1,6 +1,6 @@
 # GPL 候选版本与两种构建
 
-候选版本 **0.3.0-preview.20261028.6**。作者 Soren；自有内容采用 GPL-2.0-only，见 [COPYRIGHT.txt](../COPYRIGHT.txt) 和完整 [LICENSE.txt](../LICENSE.txt)。账务算法沿用已验收实现；本版改善中文首页和安装说明，加入经审阅的原生Fava虚构截图；打包检查仅增加该JPEG的固定哈希审阅路径，RED省略图片。保留依赖、账务算法与许可条款。
+当前预览版 **1.0.0-preview.20261201**。作者 Soren；自有内容采用 GPL-2.0-only，见 [COPYRIGHT.txt](../COPYRIGHT.txt) 和完整 [LICENSE.txt](../LICENSE.txt)。家庭成品是一个月一份 Excel/WPS 工作簿，加总览长图和 PDF。Beancount 3.2.3 仍是隐藏的候选账本。Fava 改为可选，不在默认安装里。上一候选 0.3.0-preview.20261028.6 的中文首页和 Fava 截图仍留在仓库里，作为可选查看器的说明，不是这一版的主输出。
 
 ## 状态与官方入口
 
@@ -15,6 +15,7 @@
 | 构建 | 内容 | 差异 |
 | --- | --- | --- |
 | github-full | 完整源码候选 ZIP | 保留CI/Git辅助文件及已审阅Fava截图；ZIP本身不含.git历史 |
+| skill-install | WorkBuddy / 豆包工作安装包 | `SKILL.md` 在压缩包根目录；保留运行所需脚本、示例、说明、许可证和第三方声明；不含 `tests/`、`.github/`、`.gitignore`、`.gitattributes`。给家里人安装用，不是完整源码包 |
 | redskill | RED Skill 平台格式候选 ZIP | 显式省略CI/Git辅助文件与JPEG截图；同步文件清单和图片审阅元数据，README保留公开原图链接 |
 
 共同文件中的实际记账实现、文档和许可相同，另有图片文件取舍，构建元数据与文件清单也不同。两包哈希不同，使用包旁的 SHA256SUMS 和版本来源映射核对。
@@ -29,6 +30,7 @@
 "$VENV_DIR/bin/python" "$SKILL_DIR/scripts/maintain.py" check
 "$VENV_DIR/bin/python" "$SKILL_DIR/scripts/build_distribution.py" \
   --variant redskill --output "/absolute/path/outside-git/ledger-redskill-review.zip"
+  --variant skill-install --output "/absolute/path/outside-git/household-ledger-skill-preview.zip"
 ```
 
 完整包可构建 github-full 或 redskill；RED包只可重建 redskill，不能凭空恢复已省略的CI/Git辅助文件和截图。输出旁的.manifest.json记录包与内部文件哈希。两包带完整自有源码、测试、示例生成器、依赖声明和构建脚本，未捆绑wheel、venv或第三方二进制。
