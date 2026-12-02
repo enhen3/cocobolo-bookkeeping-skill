@@ -184,6 +184,7 @@ class DistributionTests(unittest.TestCase):
             "LICENSE.txt": "GPL-2.0-only",
             "COPYRIGHT.txt": "Copyright",
             "requirements.txt": "openpyxl==3.1.5\n",
+            "constraints.txt": "openpyxl==3.1.5\n",
             "scripts/run_month.py": "# stub\n",
         }
         for rel, content in base_files.items():
@@ -334,6 +335,10 @@ class DistributionTests(unittest.TestCase):
                 "core_files_sha256": {"example.py": hashlib.sha256(b"original").hexdigest()}}))
             with self.assertRaisesRegex(ValueError, "core differs"):
                 dist.verify_core(root)
+            refreshed = dist.refresh_hashes(root)
+            self.assertEqual(refreshed["refreshed"], 1)
+            self.assertEqual(refreshed["changed"], ["example.py"])
+            dist.verify_core(root)
 
 
 if __name__ == "__main__":

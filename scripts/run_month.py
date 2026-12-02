@@ -145,9 +145,11 @@ def export_month(
     output.mkdir(parents=True, exist_ok=True)
     rows = ledger_rows(view)
     config = ledger_config(view)
-    ledger_path = output / "候选账.beancount"
+    internal_dir = output / ".内部"
+    internal_dir.mkdir(parents=True, exist_ok=True)
+    ledger_path = internal_dir / "候选账.beancount"
     build_ledger(rows, config, ledger_path)
-    report_path = write_report(ledger_path, view.month, config, output / "机器报告")
+    report_path = write_report(ledger_path, view.month, config, internal_dir / "机器报告")
     report = json.loads(report_path.read_text(encoding="utf-8"))
     facts = compute_insights(view, history=history)
     workbook = immutable_write(output / "月报.xlsx", workbook_bytes(view, history=history, insights=facts))

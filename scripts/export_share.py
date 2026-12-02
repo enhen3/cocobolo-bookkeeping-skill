@@ -259,21 +259,31 @@ def render_share(
         row_y += 40
     y = row_y + 16
 
-    _round(draw, (20, y, 370, y + 150), 20, PAPER)
+    _round(draw, (20, y, 370, y + 174), 20, PAPER)
     text(36, y + 14, "和 " + (view.previous_label or "上月") + "比一比" if view.previous_label else "这个月", section, INK)
     bars = [("收入", view.previous_income or Decimal("0"), view.income),
             ("净支出", view.previous_expense or Decimal("0"), view.expense),
             ("结余", view.previous_surplus() or Decimal("0"), view.surplus)]
     peak = max((max(abs(a), abs(b)) for _n, a, b in bars), default=Decimal("1")) or Decimal("1")
+    bar_val_font = _font(8)
+    baseline = y + 136
     for index, (label, before, current) in enumerate(bars):
-        left = 50 + index * 110
+        left = 42 + index * 110
         text(left, y + 40, label, tiny, MUTED)
-        _bar(draw, left, y + 120, before, peak, (184, 169, 154))
-        _bar(draw, left + 22, y + 120, current, peak, EXPENSE)
-    text(36, y + 128, (view.previous_label or "上月").replace(" ", "") + "    " + f"{view.month_number}月", micro, MUTED)
-    draw.rounded_rectangle((28 * SCALE, (y + 131) * SCALE, 34 * SCALE, (y + 137) * SCALE), 2, fill=(184, 169, 154))
-    draw.rounded_rectangle((78 * SCALE, (y + 131) * SCALE, 84 * SCALE, (y + 137) * SCALE), 2, fill=EXPENSE)
-    y += 166
+        h_before = _bar(draw, left, baseline, before, peak, (184, 169, 154), max_height=58, width=18)
+        h_current = _bar(draw, left + 32, baseline, current, peak, EXPENSE, max_height=58, width=18)
+        _bar_label(draw, left + 9, baseline - h_before - 12, before, bar_val_font, MUTED)
+        _bar_label(draw, left + 41, baseline - h_current - 12, current, bar_val_font, EXPENSE)
+    prev_tag = (view.previous_label or "上月").replace(" ", "")
+    curr_tag = f"{view.month_number}月"
+    legend_y = y + 148
+    draw.rounded_rectangle((36 * SCALE, (legend_y + 3) * SCALE, 43 * SCALE, (legend_y + 10) * SCALE), 2, fill=(184, 169, 154))
+    text(47, legend_y, prev_tag, micro, MUTED)
+    prev_w = micro.getlength(prev_tag) / SCALE
+    swatch2_x = int(47 + prev_w + 18)
+    draw.rounded_rectangle((swatch2_x * SCALE, (legend_y + 3) * SCALE, (swatch2_x + 7) * SCALE, (legend_y + 10) * SCALE), 2, fill=EXPENSE)
+    text(swatch2_x + 11, legend_y, curr_tag, micro, MUTED)
+    y += 190
 
     members = view.member_expenses()
     member_rows = max(1, (len(members) + 1) // 2)
@@ -301,11 +311,27 @@ def render_share(
     return cropped
 
 
-def _bar(draw, x, baseline, value: Decimal, peak: Decimal, fill):
-    height = int(70 * float(value / peak)) if peak else 0
+def _bar(draw, x, baseline, value: Decimal, peak: Decimal, fill, *, max_height: int = 70, width: int = 16) -> int:
+    height = int(max_height * float(value / peak)) if peak else 0
     if height <= 0:
-        return
-    draw.rounded_rectangle((x * SCALE, (baseline - height) * SCALE, (x + 16) * SCALE, baseline * SCALE), 4 * SCALE, fill=fill)
+        return 0
+    draw.rounded_rectangle((x * SCALE, (baseline - height) * SCALE, (x + width) * SCALE, baseline * SCALE), 4 * SCALE, fill=fill)
+    return height
+
+
+def _compact_amount(value: Decimal) -> str:
+    sign = "-" if value < 0 else ""
+    amt = abs(value)
+    if amt >= Decimal("10000"):
+        wan = f"{amt / Decimal('10000'):.2f}".rstrip("0").rstrip(".")
+        return f"{sign}{wan}万"
+    return f"{sign}{int(amt.quantize(Decimal('1'))):,}"
+
+
+def _bar_label(draw, cx: float, top_y: float, value: Decimal, font, fill) -> None:
+    label = _compact_amount(value)
+    w = font.getlength(label) / SCALE
+    draw.text(((cx - w / 2) * SCALE, top_y * SCALE), label, font=font, fill=fill)
 
 
 def _donut(draw, cx, cy, radius, categories):

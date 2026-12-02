@@ -27,7 +27,7 @@ jobs:
         run: |
           python -m venv .venv
           if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
-          "$PY" -m pip install --disable-pip-version-check --only-binary=:all: -r requirements.txt
+          "$PY" -m pip install --disable-pip-version-check --only-binary=:all: -r requirements.txt -c constraints.txt
           "$PY" scripts/review.py doctor
           "$PY" -c 'import platform; print(platform.platform()); print(platform.machine())'
           "$PY" -m pip freeze

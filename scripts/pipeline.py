@@ -25,12 +25,14 @@ from month_view import D, MonthView, Txn, load_month
 from parsers import banks
 from questions import (
     DATA_LINE,
+    ROUND_NOTE,
     conflict_question,
     duplicate_question,
     display_merchant,
     grouped_purpose_question,
     purpose_question,
     refund_question,
+    suggested_batch_question,
 )
 from roundtrip import read_detail_edits
 from taxonomy import BY_NAME, EXPENSE_NAMES, INCOME_NAMES, kind
@@ -1051,6 +1053,77 @@ def _serialize_question(q: dict) -> dict:
     return item
 
 
+BATCH_SUGGESTED_ID = "batch-suggested"
+BATCH_CONFIRM_ANSWERS = frozenset({"都对", "全部确认", "确认", "confirm_all", "all", "ok", "yes"})
+
+
+def _build_suggested_batch(open_questions: list[dict]) -> dict | None:
+    """Group >=2 suggested-category purpose questions into one batch confirmation item."""
+    suggested_qs = [
+        q for q in open_questions
+        if q.get("kind") == "purpose" and q.get("suggested")
+    ]
+    if len(suggested_qs) < 2:
+        return None
+    items = []
+    for idx, q in enumerate(suggested_qs, 1):
+        items.append({
+            "index": idx,
+            "id": q["id"],
+            "merchant": q.get("merchant") or "",
+            "amount": q.get("amount") or "0.00",
+            "count": int(q.get("count") or 1),
+            "date": q.get("date") or "",
+            "source": q.get("source") or "账单",
+            "suggested": q["suggested"],
+        })
+    return {
+        "id": BATCH_SUGGESTED_ID,
+        "kind": "suggested_batch",
+        "count": len(items),
+        "items": items,
+        "text": suggested_batch_question(items),
+        "options": ["都对", "逐笔确认"],
+    }
+
+
+def _expand_batch_answers(answers: dict[str, dict], saved_state: dict) -> dict[str, dict]:
+    """Expand a batch-suggested confirmation answer into per-question answers."""
+    batch_ans = answers.get(BATCH_SUGGESTED_ID)
+    if not batch_ans:
+        return answers
+    saved_batch = saved_state.get("suggested_batch")
+    if not isinstance(saved_batch, dict):
+        return answers
+    raw = str(batch_ans.get("answer") or "").strip().lower()
+    if raw not in BATCH_CONFIRM_ANSWERS and batch_ans.get("confirm_all") is not True:
+        return answers
+    overrides = batch_ans.get("overrides") or {}
+    expanded = dict(answers)
+    for item in saved_batch.get("items") or []:
+        qid = item.get("id")
+        if not qid or qid in expanded:
+            continue
+        idx_str = str(item.get("index"))
+        override = None
+        if isinstance(overrides, dict):
+            if qid in overrides:
+                override = overrides[qid]
+            elif idx_str in overrides:
+                override = overrides[idx_str]
+            elif item.get("index") in overrides:
+                override = overrides[item.get("index")]
+        if isinstance(override, dict):
+            entry = dict(override)
+            entry["id"] = qid
+            expanded[qid] = entry
+        elif isinstance(override, str) and override.strip():
+            expanded[qid] = {"id": qid, "answer": override.strip()}
+        else:
+            expanded[qid] = {"id": qid, "answer": item["suggested"]}
+    return expanded
+
+
 def _should_remember(answer_obj: dict) -> bool:
     if answer_obj.get("remember") is False:
         return False
@@ -1115,7 +1188,7 @@ def run_month_pipeline(
             saved_owner_assignments = dict(saved_state.get("owner_assignments") or {})
             merged_answers = dict(saved_state.get("applied_answers") or {})
             merged_answers.update(answers)
-            answers = merged_answers
+            answers = _expand_batch_answers(merged_answers, saved_state)
             for q in saved_state.get("questions", []):
                 if q.get("kind") == "owner" and q["id"] in answers:
                     chosen = str(answers[q["id"]].get("answer") or "").strip()
@@ -1391,8 +1464,15 @@ def run_month_pipeline(
         if not ans:
             combined_goods = " ".join((item["row"].get("goods") or "").strip() for item in group)
             suggested = None if mem["status"] == "conflict" else _suggest_category(merchant, direction, combined_goods)
+            total_amt = money(sum((abs(item["amt"]) for item in group), Decimal("0.00")))
+            source_text = "、".join(dict.fromkeys(item["source_label"] for item in group))
             if mem["status"] == "conflict":
-                prompt = conflict_question(merchant=merchant, amount=first["abs_amt"], choices=mem["categories"])
+                prompt = conflict_question(
+                    merchant=merchant,
+                    amount=first["abs_amt"],
+                    choices=mem["categories"],
+                    include_footer=False,
+                )
                 options = list(mem["categories"]) + [
                     c for c in (INCOME_NAMES if direction == "income" else EXPENSE_NAMES)
                     if c not in mem["categories"]
@@ -1404,9 +1484,9 @@ def run_month_pipeline(
                         merchant=merchant,
                         amount=first["abs_amt"],
                         source=first["source_label"],
+                        include_footer=False,
                     )
                 else:
-                    total_amt = money(sum((abs(item["amt"]) for item in group), Decimal("0.00")))
                     sorted_items = sorted(
                         ((item["row"]["date"], item["abs_amt"]) for item in group),
                         key=lambda pair: pair[0],
@@ -1417,6 +1497,7 @@ def run_month_pipeline(
                         total_amount=total_amt,
                         items=sorted_items,
                         sources=[item["source_label"] for item in group],
+                        include_footer=False,
                     )
                 base_options = list(INCOME_NAMES if direction == "income" else EXPENSE_NAMES) + [
                     "内部划转/代付/借款（不计收支）",
@@ -1430,6 +1511,10 @@ def run_month_pipeline(
                 "reason": mem["status"],
                 "text": prompt,
                 "options": options,
+                "merchant": merchant,
+                "amount": total_amt,
+                "date": first["row"]["date"],
+                "source": source_text,
             }
             if len(group) > 1:
                 q_obj["count"] = len(group)
@@ -1529,7 +1614,7 @@ def run_month_pipeline(
                 "id": qid,
                 "kind": "refund",
                 "ids": [row["id"]],
-                "text": refund_question(date=row["date"], merchant=merchant, amount=abs_amt),
+                "text": refund_question(date=row["date"], merchant=merchant, amount=abs_amt, include_footer=False),
                 "options": ["是退款（冲减原支出）", "不是退款，按其他收入记", "先这样（待确认）"],
             })
             continue
@@ -1588,6 +1673,7 @@ def run_month_pipeline(
 
     if open_questions:
         _emit_progress(progress, f"第 3 步/共 4 步：还有 {len(open_questions)} 笔需要你确认。")
+        suggested_batch = _build_suggested_batch(open_questions)
         state = {
             "schema_version": 1,
             "month": month,
@@ -1596,8 +1682,10 @@ def run_month_pipeline(
             "applied_answers": answers,
             "questions": open_questions,
         }
+        if suggested_batch is not None:
+            state["suggested_batch"] = suggested_batch
         _state_path, template_path = _save_pending_state(month_dir, state, open_questions)
-        return {
+        payload = {
             "ok": True,
             "action": "needs_answers",
             "month": month,
@@ -1608,9 +1696,13 @@ def run_month_pipeline(
             "missing_sources": missing_sources,
             "auto_categorized": auto_categorized,
             "readback_updates": readback_updates,
+            "round_note": ROUND_NOTE,
             "questions": [_serialize_question(q) for q in open_questions],
             "answers_template": str(template_path),
         }
+        if suggested_batch is not None:
+            payload["suggested_batch"] = suggested_batch
+        return payload
 
     # Commit queued merchant memory updates now that all answers are complete and valid
     for op in pending_memory_ops:

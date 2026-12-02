@@ -1,6 +1,6 @@
 # GPL 候选版本与两种构建
 
-当前预览版 **1.0.0-preview.20261202**。作者 Soren；自有内容采用 GPL-2.0-only，见 [COPYRIGHT.txt](../COPYRIGHT.txt) 和完整 [LICENSE.txt](../LICENSE.txt)。家庭成品是一个月一份 Excel/WPS 工作簿，加总览长图和 PDF。Beancount 3.2.3 仍是隐藏的候选账本。Fava 改为可选，不在默认安装里。上一候选 0.3.0-preview.20261028.6 的中文首页和 Fava 截图仍留在仓库里，作为可选查看器的说明，不是这一版的主输出。
+当前预览版 **1.0.0-preview.20261203**。作者 Soren；自有内容采用 GPL-2.0-only，见 [COPYRIGHT.txt](../COPYRIGHT.txt) 和完整 [LICENSE.txt](../LICENSE.txt)。家庭成品是一个月一份 Excel/WPS 工作簿，加总览长图和 PDF。Beancount 3.2.3 仍是隐藏的候选账本。Fava 改为可选，不在默认安装里。上一候选 0.3.0-preview.20261028.6 的中文首页和 Fava 截图仍留在仓库里，作为可选查看器的说明，不是这一版的主输出。
 
 ## 状态与官方入口
 

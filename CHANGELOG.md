@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-preview.20261203 (share-ready polish)
+
+- 2026-12-02: 新增 `constraints.txt` 锁定全部 16 个依赖版本（与 `references/dependency-license-snapshot.json` 完全一致），`scripts/bootstrap.py` 安装时自动传入 `-c constraints.txt` 并将约束文件纳入缓存摘要，CI 同步使用 `-c constraints.txt`，确保分享给他人后安装结果长期可复现。
+- 2026-12-02: 优化首次整理账单的确认体验：`scripts/pipeline.py` 在 `needs_answers` 返回中提供一次性 `round_note`（记忆规则与数据提醒不再在每题重复），并将 ≥2 笔带建议分类的商户合并为 `suggested_batch`（支持回复「都对」及按编号覆盖/单笔不记，仍由人确认、绝不自动套用）；同步更新 `SKILL.md`「对话守则」与「要问的话」。
+- 2026-12-02: `scripts/run_month.py` 将内部文件 `候选账.beancount` 与 `机器报告/` 移入 `.内部/` 隐藏子目录，家庭输出目录只保留月报、分享长图、PDF、核对说明与账单原件。
+- 2026-12-02: 修复 `scripts/export_share.py` 分享长图「和上月比一比」图例文字与色块重叠问题，并在每根柱顶增加紧凑金额标注。
+- 2026-12-02: 为 `scripts/build_distribution.py` 新增 `--refresh-hashes` 一键刷新 `distribution.json` 核心文件哈希，并在 `CONTRIBUTING.md` 补充说明。
+
 ## 1.0.0-preview.20261202 (onboarding & merchant memory)
 
 - 2026-12-02: 新增面向 AI 助手的安装指引 `INSTALL_FOR_AI.md`（覆盖 Windows PowerShell / macOS / Linux、官方安装包下载、Claude Code 与 Codex 官方技能目录、WorkBuddy 与豆包工作「导入技能」步骤及免 `sudo`/不碰用户文件的安全边界），在 `README.md` 首屏增加「复制这句话发给你的 AI」推荐入口，并将其纳入 `release-files.json`（随 `skill-install` / `skill-market` 安装包一起分发）与分发回归测试。

@@ -8,7 +8,7 @@
 
 用仓库里的 Issue 模板。写清：
 
-- 预览版号（现在是 `1.0.0-preview.20261202`）
+- 预览版号（现在是 `1.0.0-preview.20261203`）
 - 助手名称（WorkBuddy、豆包工作，或其他）和操作系统
 - 你做了什么、屏幕上哪一句不对
 - 虚构的最小样例
@@ -21,7 +21,7 @@
 2. 版式以银行公开文档为准，用虚构行写成测试夹具。不要把真实客户文件提交进来，也不要抄一段能对上真人的流水。
 3. 在 `tests/test_v1_product.py` 或同级测试里覆盖：正常的一两行、表头对不上、非人民币、空文件。空文件和坏表头必须报错。
 4. PDF 如果加密，沿用 `PasswordRequired`：没有密码就停下来问用户，不要尝试常见密码或证件号。扫描件沿用 `ScannedStatement`，说明不做文字识别。
-5. 跑 `python -m unittest tests.test_v1_product tests.test_reliability`。新文件要写进 `release-files.json`，核心脚本的哈希要写进 `distribution.json`。
+5. 跑 `python -m unittest tests.test_v1_product tests.test_reliability`。新文件要写进 `release-files.json`，改完核心脚本后运行 `python scripts/build_distribution.py --refresh-hashes` 一键刷新 `distribution.json` 里的哈希。
 
 招商银行可提取文字的 PDF 仍走 `scripts/parse_cmb.py`。工商银行、建设银行、农业银行目前是按公开列说明做的合成表格，真实导出对不上时宁可报错。
 
@@ -31,7 +31,7 @@
 
 ```sh
 python -m venv .venv
-.venv/bin/python -m pip install --only-binary=:all: -r requirements.txt
+.venv/bin/python -m pip install --only-binary=:all: -r requirements.txt -c constraints.txt
 .venv/bin/python scripts/run_month.py demo --output /tmp/household-demo-out
 .venv/bin/python -m unittest discover -s tests
 ```

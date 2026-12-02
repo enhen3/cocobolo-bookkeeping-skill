@@ -20,7 +20,7 @@
 >
 > 也可以先看 [最新发布说明](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest)。
 
-作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261202 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
+作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261203 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
 
 *English summary: Turn monthly household statements from Alipay, WeChat Pay, and major Chinese banks into one Excel/WPS workbook plus a phone-friendly share image and PDF—processed locally in a folder you choose, with every unclear purpose confirmed by a person. [Download the install package (household-ledger-skill-preview.zip)](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip), or paste to your local AI assistant: "Please follow https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md to install the Cocobolo bookkeeping skill and tell me the next step."*
 
