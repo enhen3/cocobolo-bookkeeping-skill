@@ -1,7 +1,8 @@
 # Changelog
 
-## 1.0.0-preview.20261201 (family workbook)
+## 1.0.0-preview.20261202 (onboarding & merchant memory)
 
+- 2026-12-02: Add plain-Chinese first-meeting welcome script and 3-question onboarding flow in `SKILL.md`, one-shot `scripts/run_month.py month` pipeline (`scripts/pipeline.py`) with automatic statement detection, encrypted/scanned PDF stops, resumable Q&A (`--answers`), previous-month workbook readback, and batch export (`月度数据.json` + 4 family outputs), plus household-wide hashed merchant memory (`scripts/memory.py`, `run_month.py forget`) that remembers confirmed purposes by default, handles mixed/conflicting merchants safely, and never stores merchant plaintext in rule files.
 - Family-facing result is one Excel/WPS workbook per month, plus a share PNG and a PDF of the overview. The workbook follows the approved November sample: overview, editable detail rows with stable ids, and a category summary. Charts are not fit-to-page.
 - Keep Beancount 3.2.3 as the hidden candidate ledger. Fava stays optional and is no longer part of the default install or the default doctor check.
 - Add a parser entry for Alipay CSV, WeChat XLSX, CMB text PDFs, and synthetic table layouts for ICBC, CCB and ABC. Encrypted BOC and BoCom PDFs ask for a password. Scanned PDFs are reported and not OCR'd.

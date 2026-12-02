@@ -1,0 +1,667 @@
+"""End-to-end tests for one-shot `run_month.py month` pipeline and household merchant memory.
+
+Uses only fictional data generated at test time inside temporary directories.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+import openpyxl
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import memory
+import run_month
+from month_view import load_month
+from questions import purpose_question
+
+
+def _run_cli(*argv: str) -> tuple[int, dict, str]:
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+        code = run_month.main(list(argv))
+    out_text = stdout_buf.getvalue().strip()
+    assert "Traceback" not in out_text, f"unexpected traceback on stdout: {out_text}"
+    payload = json.loads(out_text)
+    return code, payload, stderr_buf.getvalue()
+
+
+def _write_alipay_csv(path: Path, rows: list[tuple[str, str, str, str, str, str, str, str]]) -> Path:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["交易时间", "金额", "收/支", "收/付款方式", "交易对方", "商品说明", "交易状态", "交易订单号"])
+        for row in rows:
+            writer.writerow(row)
+    return path
+
+
+def _write_wechat_xlsx(path: Path, rows: list[tuple[str, str, str, str, str, str, str, str]]) -> Path:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["虚构演示账单"])
+    sheet.append(["交易时间", "金额(元)", "收/支", "支付方式", "交易对方", "商品", "当前状态", "交易单号"])
+    for row in rows:
+        sheet.append(list(row))
+    book.save(path)
+    book.close()
+    return path
+
+
+def _write_icbc_csv(path: Path, rows: list[tuple[str, str, str, str, str, str, str, str, str]]) -> Path:
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["交易日期", "摘要", "收入金额", "支出金额", "余额", "对方户名", "交易场所", "币种", "交易订单号"])
+        for row in rows:
+            writer.writerow(row)
+    return path
+
+
+def _write_encrypted_pdf(path: Path) -> Path:
+    raw = (
+        b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"
+        b"trailer\n<< /Size 2 /Root 1 0 R /Encrypt 9 0 R >>\nstartxref\n9\n%%EOF\n"
+    )
+    path.write_bytes(raw)
+    return path
+
+
+def _write_blank_pdf(path: Path) -> Path:
+    raw = (
+        b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"
+        b"trailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n9\n%%EOF\n"
+    )
+    path.write_bytes(raw)
+    return path
+
+
+class MonthPipelineTests(unittest.TestCase):
+    def test_one_shot_month_with_four_sources_and_progress(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-month-4src-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private-data"
+            src_dir = root / "sources"
+            # Reuse materialize_sources from run_month.py on a fictional subset covering alipay/wechat/icbc/cmb
+            demo_view = load_month(run_month.DEMO_FIXTURE)
+            picked = []
+            want = {"工商银行", "招商银行", "支付宝", "微信支付"}
+            seen = set()
+            for txn in demo_view.transactions:
+                if txn.source in want and txn.source not in seen and txn.amount > 0 and txn.confirmed:
+                    # Keep all under single owner "我" for clean single-member auto assignment
+                    clone = type(txn)(
+                        txn_id=txn.txn_id,
+                        date=txn.date,
+                        member="我",
+                        category=txn.category,
+                        merchant=txn.merchant,
+                        amount=txn.amount,
+                        source=txn.source,
+                        note=txn.note,
+                        status="已确认",
+                    )
+                    picked.append(clone)
+                    seen.add(txn.source)
+            demo_view.members = ["我"]
+            demo_view.transactions = picked
+            run_month.materialize_sources(demo_view, src_dir)
+            inputs = sorted(src_dir.iterdir())
+            self.assertEqual(len(inputs), 4)
+
+            # Step 1: initial run returns needs_answers + progress lines
+            code, res1, err1 = _run_cli(
+                "month",
+                "--data-dir", str(data_dir),
+                "--month", "2026-11",
+                "--inputs", *[str(p) for p in inputs],
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(res1["ok"])
+            self.assertEqual(res1["action"], "needs_answers")
+            self.assertEqual(len(res1["questions"]), 4)
+            self.assertIn("第 1 步/共 4 步", err1)
+            self.assertTrue(Path(res1["answers_template"]).is_file())
+            self.assertTrue((data_dir / "config.json").is_file())
+
+            # Step 2: answer all 4 questions (one as income, three as expense)
+            answers = []
+            for q in res1["questions"]:
+                cat = "工资收入" if "工资收入" in q["options"] else "餐饮"
+                answers.append({"id": q["id"], "answer": cat})
+            answers_path = root / "answers.json"
+            answers_path.write_text(json.dumps(answers, ensure_ascii=False), encoding="utf-8")
+
+            code2, res2, err2 = _run_cli(
+                "month",
+                "--data-dir", str(data_dir),
+                "--month", "2026-11",
+                "--inputs", *[str(p) for p in inputs],
+                "--answers", str(answers_path),
+            )
+            self.assertEqual(code2, 0)
+            self.assertTrue(res2["ok"])
+            self.assertEqual(res2["action"], "exported")
+            self.assertIn("第 4 步/共 4 步", err2)
+            self.assertTrue(len(res2["progress"]) >= 4)
+
+            batch_dir = Path(res2["batch_dir"])
+            self.assertEqual(batch_dir.name, "batch-001")
+            for filename in ("月报.xlsx", "分享.png", "分享.pdf", "核对说明.txt", "月度数据.json"):
+                self.assertTrue((batch_dir / filename).is_file(), filename)
+            self.assertTrue((batch_dir / "分享.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertTrue((batch_dir / "分享.pdf").read_bytes().startswith(b"%PDF"))
+
+            # Running a second time creates batch-002 without overwriting batch-001
+            code3, res3, _err3 = _run_cli(
+                "month",
+                "--data-dir", str(data_dir),
+                "--month", "2026-11",
+                "--inputs", *[str(p) for p in inputs],
+            )
+            self.assertEqual(code3, 0)
+            self.assertEqual(res3["action"], "exported")
+            self.assertEqual(Path(res3["batch_dir"]).name, "batch-002")
+            self.assertTrue((batch_dir / "月报.xlsx").is_file())
+
+    def test_needs_answers_pending_stays_out_of_net_expenses_and_owner_prompt(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-month-pending-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private"
+            ali = _write_alipay_csv(root / "ali.csv", [
+                ("2026-12-03 09:00:00", "50.00", "支出", "余额", "示例面馆", "早餐", "交易成功", "ALI-01"),
+                ("2026-12-05 14:00:00", "320.00", "支出", "余额", "某某商店", "", "交易成功", "ALI-02"),
+            ])
+            wxt = _write_wechat_xlsx(root / "wx.xlsx", [
+                ("2026-12-06 18:00:00", "100.00", "支出", "零钱", "示例超市", "日用品", "支付成功", "WX-01"),
+            ])
+            # Multi-member config with two members; omit --member for wx.xlsx -> asks owner first
+            data_dir.mkdir(parents=True)
+            (data_dir / "config.json").write_text(json.dumps({
+                "schema_version": 1,
+                "currency": "CNY",
+                "owners": ["wo", "partner"],
+                "required_streams": [
+                    {"owner": "wo", "source_type": "alipay", "account": "Assets:Wo:Bank"},
+                    {"owner": "partner", "source_type": "wechat", "account": "Assets:Partner:Bank"},
+                ],
+                "members": [
+                    {"label": "我", "id": "wo", "account": "Assets:Wo:Bank"},
+                    {"label": "爱人", "id": "partner", "account": "Assets:Partner:Bank"},
+                ],
+            }, ensure_ascii=False), encoding="utf-8")
+
+            code0, res0, _ = _run_cli(
+                "month",
+                "--data-dir", str(data_dir),
+                "--month", "2026-12",
+                "--inputs", str(ali), str(wxt),
+                "--member", f"我={ali}",
+            )
+            self.assertEqual(code0, 0)
+            self.assertEqual(res0["action"], "needs_answers")
+            self.assertEqual(res0["questions"][0]["kind"], "owner")
+            self.assertIn("这份账单", res0["questions"][0]["text"])
+            self.assertEqual(res0["questions"][0]["options"], ["我", "爱人"])
+
+            owner_ans = root / "owner_ans.json"
+            owner_ans.write_text(json.dumps([
+                {"id": res0["questions"][0]["id"], "answer": "爱人"}
+            ], ensure_ascii=False), encoding="utf-8")
+
+            code1, res1, _ = _run_cli(
+                "month",
+                "--data-dir", str(data_dir),
+                "--month", "2026-12",
+                "--inputs", str(ali), str(wxt),
+                "--member", f"我={ali}",
+                "--answers", str(owner_ans),
+            )
+            self.assertEqual(code1, 0)
+            self.assertEqual(res1["action"], "needs_answers")
+            self.assertEqual(len(res1["questions"]), 3)
+
+            # Answer one row as pending ("先这样"), the other two as confirmed categories
+            ans_list = []
+            for q in res1["questions"]:
+                if "某某商店" in q["text"]:
+                    ans_list.append({"id": q["id"], "answer": "pending"})
+                elif "示例面馆" in q["text"]:
+                    ans_list.append({"id": q["id"], "answer": "餐饮"})
+                else:
+                    ans_list.append({"id": q["id"], "answer": "日用"})
+            ans_path = root / "purpose_ans.json"
+            ans_path.write_text(json.dumps(ans_list, ensure_ascii=False), encoding="utf-8")
+
+            code2, res2, _ = _run_cli(
+                "month",
+                "--data-dir", str(data_dir),
+                "--month", "2026-12",
+                "--inputs", str(ali), str(wxt),
+                "--member", f"我={ali}",
+                "--answers", str(ans_path),
+            )
+            self.assertEqual(code2, 0)
+            self.assertEqual(res2["action"], "exported")
+            # Pending 320.00 stays OUT of net expenses (only 50 + 100 = 150.00)
+            self.assertEqual(res2["net_expenses"], "150.00")
+            self.assertEqual(res2["pending_count"], 1)
+            self.assertEqual(res2["pending_amount"], "320.00")
+
+    def test_unknown_format_encrypted_pdf_scanned_pdf_and_missing_source(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-month-errors-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private"
+
+            # 1) Unknown format
+            unknown = root / "mystery.txt"
+            unknown.write_text("hello world\n", encoding="utf-8")
+            code, res, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-12", "--inputs", str(unknown),
+            )
+            self.assertEqual(code, 1)
+            self.assertFalse(res["ok"])
+            self.assertIn("mystery.txt", res["error"])
+            self.assertIn("what_you_can_do", res)
+
+            # 2) Encrypted PDF without password
+            locked = _write_encrypted_pdf(root / "boc_locked.pdf")
+            code, res, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-12", "--inputs", str(locked),
+            )
+            self.assertEqual(code, 1)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["action"], "needs_password")
+            self.assertIn("boc_locked.pdf", res["error"])
+            self.assertIn("密码", res["error"])
+            self.assertIn("what_you_can_do", res)
+            self.assertEqual(res["questions"][0]["kind"], "password")
+
+            # 3) Scanned PDF without text
+            scanned = _write_blank_pdf(root / "scan.pdf")
+
+            class BlankPage:
+                def extract_text(self):
+                    return ""
+
+            class BlankPDF:
+                pages = [BlankPage()]
+
+                def close(self):
+                    return None
+
+            with patch("parsers.banks.pdfplumber.open", return_value=BlankPDF()):
+                code, res, _ = _run_cli(
+                    "month", "--data-dir", str(data_dir), "--month", "2026-12", "--inputs", str(scanned),
+                )
+            self.assertEqual(code, 1)
+            self.assertFalse(res["ok"])
+            self.assertIn("文字识别", res["error"])
+            self.assertIn("what_you_can_do", res)
+
+            # 4) Missing source configured -> plain warning in result and in 核对说明.txt
+            data_dir2 = root / "private-missing"
+            data_dir2.mkdir()
+            (data_dir2 / "config.json").write_text(json.dumps({
+                "schema_version": 1,
+                "currency": "CNY",
+                "owners": ["wo"],
+                "required_streams": [{"owner": "wo", "source_type": "alipay", "account": "Assets:Wo:Bank"}],
+                "members": [{"label": "我", "id": "wo", "account": "Assets:Wo:Bank"}],
+                "sources": ["支付宝", "建设银行"],
+            }, ensure_ascii=False), encoding="utf-8")
+            ali = _write_alipay_csv(root / "ali_only.csv", [
+                ("2026-12-02 12:00:00", "25.00", "支出", "余额", "示例面馆", "午饭", "交易成功", "ALI-M1"),
+            ])
+            code, res1, _ = _run_cli(
+                "month", "--data-dir", str(data_dir2), "--month", "2026-12", "--inputs", str(ali),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(res1["action"], "needs_answers")
+            self.assertIn("建设银行", res1["missing_sources"])
+            self.assertTrue(any("建设银行" in w for w in res1["warnings"]))
+
+            ans = root / "m_ans.json"
+            ans.write_text(json.dumps([{"id": res1["questions"][0]["id"], "answer": "餐饮"}], ensure_ascii=False), encoding="utf-8")
+            code2, res2, _ = _run_cli(
+                "month", "--data-dir", str(data_dir2), "--month", "2026-12", "--inputs", str(ali), "--answers", str(ans),
+            )
+            self.assertEqual(code2, 0)
+            self.assertEqual(res2["action"], "exported")
+            self.assertIn("建设银行", res2["missing_sources"])
+            note_text = Path(res2["note"]).read_text(encoding="utf-8")
+            self.assertIn("建设银行", note_text)
+            self.assertIn("没花钱", note_text)
+
+            # 5) Refuses data_dir inside git repo
+            code_git, res_git, _ = _run_cli(
+                "month", "--data-dir", str(ROOT / "tmp-bad"), "--month", "2026-12", "--inputs", str(ali),
+            )
+            self.assertEqual(code_git, 1)
+            self.assertFalse(res_git["ok"])
+            self.assertIn("what_you_can_do", res_git)
+
+
+class MerchantMemoryTests(unittest.TestCase):
+    def test_normalization_and_no_plaintext_stored(self):
+        self.assertEqual(memory.normalize_merchant("示例充电站"), memory.normalize_merchant("示例充电站(东湖店)"))
+        self.assertEqual(memory.normalize_merchant("示例充电站"), memory.normalize_merchant("示例充电站（东湖店）"))
+        self.assertEqual(memory.normalize_merchant("示例充电站"), memory.normalize_merchant("示例充电站 东湖分店"))
+        self.assertEqual(memory.normalize_merchant("示例充电站"), memory.normalize_merchant("示例充电站-西湖门店"))
+        self.assertNotEqual(memory.normalize_merchant("示例火锅店"), memory.normalize_merchant("示例花店"))
+
+        with tempfile.TemporaryDirectory(prefix="ledger-mem-plain-") as tmp:
+            data_dir = Path(tmp) / "private"
+            memory.record(
+                data_dir,
+                merchant="示例充电站",
+                direction="expense",
+                category="交通",
+                confirmation_ref="q-test-1",
+            )
+            rules_root = data_dir / "rules" / "merchants"
+            files = list(rules_root.rglob("*.json"))
+            self.assertEqual(len(files), 1)
+            for path in files:
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("示例充电站", text)
+                self.assertIn("示…", text)
+
+    def test_memory_auto_categorize_cross_member_branch_mixed_conflict_refund_transfer_forget_readback(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-mem-e2e-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private"
+            data_dir.mkdir()
+            (data_dir / "config.json").write_text(json.dumps({
+                "schema_version": 1,
+                "currency": "CNY",
+                "owners": ["wo", "partner"],
+                "required_streams": [
+                    {"owner": "wo", "source_type": "alipay", "account": "Assets:Wo:Bank"},
+                ],
+                "members": [
+                    {"label": "我", "id": "wo", "account": "Assets:Wo:Bank"},
+                    {"label": "爱人", "id": "partner", "account": "Assets:Partner:Bank"},
+                ],
+                "auto_initialized": True,
+            }, ensure_ascii=False), encoding="utf-8")
+
+            # Month 1 (2026-11): confirm 示例充电站 -> 交通, 示例综合超市 -> mixed, 示例百货 -> 购物 & 日用 (conflict),
+            # plus a refund and a transfer (neither should be remembered), plus 只这一笔 (not remembered)
+            m1_ali = _write_alipay_csv(root / "m1_ali.csv", [
+                ("2026-11-02 10:00:00", "45.00", "支出", "余额", "示例充电站", "充电", "交易成功", "M1-1"),
+                ("2026-11-03 11:00:00", "80.00", "支出", "余额", "示例综合超市", "采购", "交易成功", "M1-2"),
+                ("2026-11-04 12:00:00", "120.00", "支出", "余额", "示例百货", "物品A", "交易成功", "M1-3"),
+                ("2026-11-05 13:00:00", "60.00", "支出", "余额", "示例百货", "物品B", "交易成功", "M1-4"),
+                ("2026-11-06 14:00:00", "55.00", "支出", "余额", "示例临时店", "临时买", "交易成功", "M1-5"),
+                ("2026-11-07 15:00:00", "68.00", "支出", "余额", "示例退款咖啡", "咖啡", "交易成功", "M1-6"),
+                ("2026-11-07 16:00:00", "68.00", "收入", "余额", "示例退款咖啡", "当日退款", "退款成功", "M1-7"),
+                ("2026-11-08 17:00:00", "500.00", "支出", "余额", "信用卡还款", "还款", "交易成功", "M1-8"),
+            ])
+
+            code, r1, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-11",
+                "--inputs", str(m1_ali), "--member", f"我={m1_ali}",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(r1["action"], "needs_answers")
+
+            m1_answers = []
+            seen_baihuo = 0
+            for q in r1["questions"]:
+                text = q["text"]
+                if q["kind"] == "refund":
+                    m1_answers.append({"id": q["id"], "answer": "refund", "category": "餐饮"})
+                elif q["kind"] == "transfer":
+                    m1_answers.append({"id": q["id"], "answer": "transfer"})
+                elif "示例充电站" in text:
+                    # Remember by default (no explicit remember flag needed)
+                    m1_answers.append({"id": q["id"], "answer": "交通"})
+                elif "示例综合超市" in text:
+                    m1_answers.append({"id": q["id"], "answer": "日用", "mixed": True})
+                elif "示例百货" in text:
+                    seen_baihuo += 1
+                    cat = "购物" if seen_baihuo == 1 else "日用"
+                    m1_answers.append({"id": q["id"], "answer": cat})
+                elif "示例临时店" in text:
+                    m1_answers.append({"id": q["id"], "answer": "购物", "remember": False})
+                elif "示例退款咖啡" in text:
+                    m1_answers.append({"id": q["id"], "answer": "餐饮", "remember": False})
+            m1_ans_path = root / "m1_ans.json"
+            m1_ans_path.write_text(json.dumps(m1_answers, ensure_ascii=False), encoding="utf-8")
+
+            code, r1_done, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-11",
+                "--inputs", str(m1_ali), "--member", f"我={m1_ali}",
+                "--answers", str(m1_ans_path),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(r1_done["action"], "exported")
+            self.assertEqual(r1_done["excluded_non_spending"], 1)
+
+            # Verify plaintext merchant names are never stored in rules/merchants
+            for path in (data_dir / "rules" / "merchants").rglob("*.json"):
+                raw_text = path.read_text(encoding="utf-8")
+                for secret_name in ("示例充电站", "示例综合超市", "示例百货", "示例临时店", "示例退款咖啡", "信用卡还款"):
+                    self.assertNotIn(secret_name, raw_text)
+
+            # Verify refunds & transfers & remember=False were NEVER remembered
+            self.assertEqual(memory.lookup(data_dir, "示例退款咖啡", "income")["status"], "none")
+            self.assertEqual(memory.lookup(data_dir, "信用卡还款", "expense")["status"], "none")
+            self.assertEqual(memory.lookup(data_dir, "示例临时店", "expense")["status"], "none")
+            self.assertEqual(memory.lookup(data_dir, "示例充电站", "expense")["status"], "match")
+            self.assertEqual(memory.lookup(data_dir, "示例充电站(东湖店)", "expense")["category"], "交通")
+            self.assertEqual(memory.lookup(data_dir, "示例综合超市", "expense")["status"], "mixed")
+            self.assertEqual(memory.lookup(data_dir, "示例百货", "expense")["status"], "conflict")
+
+            # Month 2 (2026-12):
+            # - 爱人 (different member!) goes to "示例充电站(东湖店)" -> auto-categorized as 交通 without question!
+            # - 我 goes to "示例综合超市" (mixed) -> MUST ask!
+            # - 我 goes to "示例百货" (conflict) -> MUST ask and show BOTH 购物 and 日用!
+            m2_partner = _write_wechat_xlsx(root / "m2_partner.xlsx", [
+                ("2026-12-03 08:30:00", "38.00", "支出", "零钱", "示例充电站(东湖店)", "充电", "支付成功", "M2-1"),
+            ])
+            m2_wo = _write_alipay_csv(root / "m2_wo.csv", [
+                ("2026-12-04 09:00:00", "90.00", "支出", "余额", "示例综合超市", "买东西", "交易成功", "M2-2"),
+                ("2026-12-05 10:00:00", "75.00", "支出", "余额", "示例百货", "买东西", "交易成功", "M2-3"),
+            ])
+
+            code, r2, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-12",
+                "--inputs", str(m2_partner), str(m2_wo),
+                "--member", f"爱人={m2_partner}", "--member", f"我={m2_wo}",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(r2["action"], "needs_answers")
+            # 示例充电站(东湖店) was auto-categorized for 爱人, so only 2 questions remain!
+            self.assertEqual(len(r2["auto_categorized"]), 1)
+            self.assertEqual(r2["auto_categorized"][0]["merchant"], "示例充电站(东湖店)")
+            self.assertEqual(r2["auto_categorized"][0]["category"], "交通")
+            self.assertEqual(r2["auto_categorized"][0]["member"], "爱人")
+            self.assertEqual(len(r2["questions"]), 2)
+            q_texts = [q["text"] for q in r2["questions"]]
+            self.assertTrue(any("示例综合超市" in t for t in q_texts))
+            conflict_q = next(t for t in q_texts if "示例百货" in t)
+            self.assertIn("购物", conflict_q)
+            self.assertIn("日用", conflict_q)
+
+            # Answer Month 2 questions and export
+            m2_ans = root / "m2_ans.json"
+            m2_ans.write_text(json.dumps([
+                {"id": q["id"], "answer": "日用" if "示例综合超市" in q["text"] else "购物"}
+                for q in r2["questions"]
+            ], ensure_ascii=False), encoding="utf-8")
+            code, r2_done, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-12",
+                "--inputs", str(m2_partner), str(m2_wo),
+                "--member", f"爱人={m2_partner}", "--member", f"我={m2_wo}",
+                "--answers", str(m2_ans),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(r2_done["action"], "exported")
+            self.assertEqual(len(r2_done["auto_categorized"]), 1)
+            note_text = Path(r2_done["note"]).read_text(encoding="utf-8")
+            self.assertIn("按你之前的习惯自动归了这几笔：", note_text)
+            self.assertIn("示例充电站(东湖店)", note_text)
+            self.assertIn("交通", note_text)
+
+            # Readback edit in Month 2's 月报.xlsx: change 示例充电站(东湖店) from 交通 -> 日用
+            m2_wb_path = Path(r2_done["workbook"])
+            book = openpyxl.load_workbook(m2_wb_path)
+            detail = book["明细"]
+            edited_row = None
+            for row_idx in range(5, detail.max_row + 1):
+                if detail.cell(row_idx, 5).value == "示例充电站(东湖店)":
+                    detail.cell(row_idx, 4, "日用")
+                    edited_row = row_idx
+                    break
+            self.assertIsNotNone(edited_row)
+            book.save(m2_wb_path)
+            book.close()
+
+            # Month 3 (2027-01): pipeline runs readback on 2026-12 first, updates memory to 日用,
+            # then auto-categorizes 示例充电站 as 日用 WITHOUT asking!
+            m3_icbc = _write_icbc_csv(root / "m3_icbc.csv", [
+                ("2027-01-04", "充电", "", "42.00", "900.00", "示例充电站", "", "CNY", "M3-1"),
+            ])
+            code, r3, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2027-01",
+                "--inputs", str(m3_icbc), "--member", f"我={m3_icbc}",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(r3["action"], "exported")
+            self.assertEqual(len(r3["readback_updates"]), 1)
+            self.assertEqual(r3["readback_updates"][0]["new_category"], "日用")
+            self.assertEqual(r3["auto_categorized"][0]["category"], "日用")
+            self.assertEqual(memory.lookup(data_dir, "示例充电站", "expense")["category"], "日用")
+
+            # Forget via CLI -> retires the rule so next run asks again
+            code_f, res_f, _ = _run_cli(
+                "forget", "--data-dir", str(data_dir), "--merchant", "示例充电站",
+            )
+            self.assertEqual(code_f, 0)
+            self.assertTrue(res_f["ok"])
+            self.assertGreaterEqual(res_f["retired_count"], 1)
+            self.assertEqual(memory.lookup(data_dir, "示例充电站", "expense")["status"], "none")
+
+            # Next run (2027-02) asks again for 示例充电站
+            m4_icbc = _write_icbc_csv(root / "m4_icbc.csv", [
+                ("2027-02-04", "充电", "", "40.00", "860.00", "示例充电站", "", "CNY", "M4-1"),
+            ])
+            code, r4, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2027-02",
+                "--inputs", str(m4_icbc), "--member", f"我={m4_icbc}",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(r4["action"], "needs_answers")
+            self.assertEqual(len(r4["questions"]), 1)
+            self.assertIn("示例充电站", r4["questions"][0]["text"])
+
+    def test_ambiguous_duplicate_asks_and_password_is_never_logged_or_saved(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-month-dup-pw-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private"
+            icbc = _write_icbc_csv(root / "icbc.csv", [
+                ("2026-12-10", "餐饮", "", "88.00", "912.00", "示例烤肉", "", "CNY", "ICBC-1"),
+            ])
+            ali = _write_alipay_csv(root / "ali.csv", [
+                ("2026-12-10 12:30:00", "88.00", "支出", "余额", "示例烤肉", "午饭", "交易成功", "ALI-1"),
+            ])
+
+            code, res1, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-12",
+                "--inputs", str(icbc), str(ali),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(res1["action"], "needs_answers")
+            dup_qs = [q for q in res1["questions"] if q["kind"] == "duplicate"]
+            self.assertEqual(len(dup_qs), 1)
+            self.assertIn("示例烤肉", dup_qs[0]["text"])
+
+            # Answer "same" + purpose "餐饮" -> only 1 transaction (88.00, not 176.00)
+            purpose_qs = [q for q in res1["questions"] if q["kind"] == "purpose"]
+            ans_same = root / "ans_same.json"
+            ans_same.write_text(json.dumps(
+                [{"id": dup_qs[0]["id"], "answer": "same"}]
+                + [{"id": q["id"], "answer": "餐饮"} for q in purpose_qs],
+                ensure_ascii=False,
+            ), encoding="utf-8")
+            code2, res2, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-12",
+                "--inputs", str(icbc), str(ali), "--answers", str(ans_same),
+            )
+            self.assertEqual(code2, 0)
+            self.assertEqual(res2["action"], "exported")
+            self.assertEqual(res2["net_expenses"], "88.00")
+
+            # Encrypted PDF with --password: password passed in memory, never written to disk or stdout/stderr
+            locked = _write_encrypted_pdf(root / "locked_cmb.pdf")
+            secret_pw = "SYNTHETIC-SECRET-PW-999"
+            seen_pw = {}
+
+            class Page:
+                def extract_text(self):
+                    return "2026-12-11 CNY -25.00 975.00 T-LOCKED-1"
+
+            class FakePDF:
+                pages = [Page()]
+
+                def close(self):
+                    return None
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            def fake_open(*args, **kwargs):
+                seen_pw["pw"] = kwargs.get("password")
+                return FakePDF()
+
+            with patch("parsers.banks.pdfplumber.open", fake_open), patch("parse_cmb.pdfplumber.open", fake_open):
+                code_pw, res_pw, err_pw = _run_cli(
+                    "month", "--data-dir", str(data_dir), "--month", "2026-12",
+                    "--inputs", str(locked), "--password", f"{locked.name}={secret_pw}",
+                )
+            self.assertEqual(code_pw, 0)
+            self.assertEqual(seen_pw["pw"], secret_pw)
+            self.assertNotIn(secret_pw, json.dumps(res_pw, ensure_ascii=False))
+            self.assertNotIn(secret_pw, err_pw)
+            for path in data_dir.rglob("*.json"):
+                self.assertNotIn(secret_pw, path.read_text(encoding="utf-8"))
+
+            # Direct memory guard checks for loan / advance / transfer / refund
+            self.assertIsNone(memory.record(data_dir, merchant="示例借款", direction="expense", category="购物", confirmation_ref="q-1", event_type="loan"))
+            self.assertIsNone(memory.record(data_dir, merchant="示例代付", direction="expense", category="购物", confirmation_ref="q-2", event_type="advance"))
+            self.assertIsNone(memory.record(data_dir, merchant="示例划转", direction="expense", category="购物", confirmation_ref="q-3", event_type="transfer"))
+            self.assertIsNone(memory.record(data_dir, merchant="示例退货", direction="expense", category="购物", confirmation_ref="q-4", is_refund=True))
+
+    def test_questions_default_remember_wording_and_skill_welcome_contract(self):
+        prompt = purpose_question(date="2026-12-01", merchant="示例小店", amount="12.00", source="支付宝")
+        self.assertIn("我会记住这家店以后按这个分类", prompt)
+        self.assertIn("这家每次不一样", prompt)
+        self.assertIn("只这一笔", prompt)
+        self.assertIn("以后也这样", prompt)
+
+        skill_text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("## 第一次见面怎么说", skill_text)
+        self.assertIn("## 三个问题（一次问一个）", skill_text)
+        self.assertIn("要先看看示范吗？", skill_text)
+        self.assertIn("scripts/run_month.py month", skill_text)
+        self.assertNotIn("next-month", skill_text)
+        body_lines = skill_text.split("---", 2)[2].splitlines()
+        self.assertLessEqual(len(body_lines), 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

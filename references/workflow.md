@@ -124,3 +124,19 @@ statement_count 与 statement_net 必须独立取自原件汇总或实际人工�
 工具验证原件/派生文件/标准行哈希、笔数、有符号净额、逐行账本映射、账户和归属；存在余额字段时还检查余额连续性。写出 source-import-state.json 与 coverage.json 后，report 继续检查 pending、未分类、来源覆盖、归属冲突。原件汇总及范围仍依赖真实核对，哈希与用户声明不能独立证明现实世界完整性。
 
 每个新候选目录单独保存证据；不同字节拒绝覆盖。缺文件、错配置、未知格式与失败交易非零退出；CLI 输出明确错误，不能当成功。缺依赖先运行 review.py doctor。
+
+## 一站式家庭月结（`run_month.py month`）、回答 JSON 与商户记忆
+
+家庭日常入口为 `scripts/run_month.py month`（由 `scripts/pipeline.py` 实现），与上方细粒度 `ledger.py`/`review.py` 流程共用解析器、去重匹配、隐藏候选账本与导出器：
+
+```sh
+"$VENV_DIR/bin/python" "$SKILL_DIR/scripts/run_month.py" month \
+  --data-dir "$PRIVATE" --month 2026-12 \
+  --inputs "$PRIVATE/icbc.csv" "$PRIVATE/alipay.csv" \
+  --answers "$PRIVATE/runs/2026-12/answers.json"
+```
+
+- **自动识别与安全停点**：自动识别支付宝 CSV、微信 XLSX、招商银行可复制文字 PDF 与工行/建行/农行表格；未知格式、加密 PDF（支持 `--password 文件名=密码`，仅内存使用不落盘不写日志）和扫描件 PDF 均以中文错误与 `what_you_can_do` 停下。
+- **可续跑问答（`answers.json`）**：存在需确认项时返回 `{"ok": true, "action": "needs_answers", "questions": [...], "answers_template": "..."}` 并退出 0。`answers.json` 为对象数组，每项含 `{"id": "<问题ID>", "answer": "<分类或选项>"}`，可选 `category`、`remember`（默认 `true`，设 `false` 或说「只这一笔」不记忆）、`mixed`（设 `true` 或说「这家每次不一样」标记为混合商户）、`note`、`replace`。回答 `"pending"` / `"先这样"` 会将该行标为 `待确认` 并排除在净支出之外。
+- **家庭商户记忆（`scripts/memory.py`）**：仅作用于消费/收入，不记忆划转、代付、借款、退款与待确认。规则按规范化商户名（NFKC、去空格标点、小写、去分店后缀）的 SHA-256 哈希与单字提示存放在 `$PRIVATE/rules/merchants/<sha256>.json`，不存完整商户明文；冲突确认会保留双方并在下次提问展示，不猜测。修改或撤销通过 `$PRIVATE/rules/merchants/retirements/<sha256>.json` 不可变退役（`run_month.py forget --data-dir "$PRIVATE" --merchant <商户名>`）。
+- **自动读回与批次输出**：若上月最新批次存在 `月报.xlsx`，会先运行读回并将「明细」中修改的分类同步更新至商户记忆；完成后在新批次目录 `$PRIVATE/runs/<YYYY-MM>/batch-NNN/` 写入 `月报.xlsx`、`分享.png`、`分享.pdf`、`核对说明.txt` 与 `月度数据.json`（永不覆盖旧批次）。

@@ -165,7 +165,7 @@ class DistributionTests(unittest.TestCase):
             "description": '"Synthetic description"',
             "description_zh": '"合成中文简介"',
             "description_en": '"Synthetic English description"',
-            "version": '"1.0.0-preview.20261201"',
+            "version": '"1.0.0-preview.20261202"',
             "author": '"Cocobolo（Soren）"',
             "examples_zh": '["示例一", "示例二", "示例三"]',
             "examples_en": '["Example one", "Example two", "Example three"]',
