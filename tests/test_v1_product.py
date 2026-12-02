@@ -359,6 +359,41 @@ class QuestionAndBootstrapTests(unittest.TestCase):
         self.assertIsNotNone(result["dependencies"]["pillow"])
         self.assertTrue(result["fava_optional"])
 
+    def test_bootstrap_passes_constraints_and_matches_license_snapshot(self):
+        import json
+        constraints_path = ROOT / "constraints.txt"
+        self.assertTrue(constraints_path.is_file())
+        command = pip_command(
+            Path("python"), Path("requirements.txt"), MIRRORS[0], constraints=constraints_path
+        )
+        self.assertIn("-c", command)
+        self.assertIn(str(constraints_path), command)
+        snapshot = json.loads((ROOT / "references" / "dependency-license-snapshot.json").read_text(encoding="utf-8"))
+        expected = {d["name"].lower().replace("-", "_"): d["version"] for d in snapshot["dependencies"]}
+        pinned = {}
+        for line in constraints_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            name, ver = line.split("==", 1)
+            pinned[name.lower().replace("-", "_")] = ver
+        self.assertEqual(pinned, expected)
+
+    def test_demo_hides_internal_beancount_and_machine_report(self):
+        from run_month import demo
+        with tempfile.TemporaryDirectory(prefix="ledger-hidden-") as directory:
+            out = Path(directory)
+            result = demo(out)
+            self.assertTrue(result["ok"])
+            top_names = {p.name for p in out.iterdir()}
+            self.assertNotIn("候选账.beancount", top_names)
+            self.assertNotIn("机器报告", top_names)
+            self.assertTrue((out / ".内部" / "候选账.beancount").is_file())
+            self.assertTrue((out / ".内部" / "机器报告" / "2026-11.json").is_file())
+            self.assertIn("月报.xlsx", top_names)
+            self.assertIn("分享.png", top_names)
+            self.assertIn("分享.pdf", top_names)
+
 
 if __name__ == "__main__":
     unittest.main()

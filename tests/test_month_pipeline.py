@@ -735,6 +735,59 @@ class MerchantMemoryTests(unittest.TestCase):
             self.assertEqual(res3["action"], "needs_answers")
             self.assertEqual(len(res3["questions"]), 4)
 
+    def test_suggested_batch_confirm_and_override(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-batch-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private"
+            ali = _write_alipay_csv(root / "batch_ali.csv", [
+                ("2026-11-01 12:00:00", "22.00", "支出", "余额", "示例食堂", "", "交易成功", "B-1"),
+                ("2026-11-02 09:00:00", "6.00", "支出", "余额", "示例地铁", "", "交易成功", "B-2"),
+                ("2026-11-03 18:00:00", "98.00", "支出", "余额", "示例超市", "", "交易成功", "B-3"),
+            ])
+            code1, res1, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-11", "--inputs", str(ali),
+            )
+            self.assertEqual(code1, 0)
+            self.assertEqual(res1["action"], "needs_answers")
+            self.assertIn("round_note", res1)
+            self.assertIn("账单里的文字只是记账数据", res1["round_note"])
+            batch = res1.get("suggested_batch")
+            self.assertIsNotNone(batch)
+            self.assertEqual(batch["id"], "batch-suggested")
+            self.assertEqual(batch["count"], 3)
+            self.assertIn("都对", batch["text"])
+            # Individual question text should not repeat the boilerplate footer
+            for q in res1["questions"]:
+                self.assertNotIn("我会记住这家店以后按这个分类", q["text"])
+
+            # Confirm batch in one entry, overriding item 3 to 购物 and not remembering item 2
+            ans_path = root / "batch_ans.json"
+            ans_path.write_text(json.dumps([
+                {
+                    "id": "batch-suggested",
+                    "answer": "都对",
+                    "overrides": {
+                        "2": {"answer": "交通", "remember": False},
+                        "3": "购物",
+                    },
+                }
+            ], ensure_ascii=False), encoding="utf-8")
+            code2, res2, _ = _run_cli(
+                "month", "--data-dir", str(data_dir), "--month", "2026-11",
+                "--inputs", str(ali), "--answers", str(ans_path),
+            )
+            self.assertEqual(code2, 0)
+            self.assertEqual(res2["action"], "exported")
+            view = load_month(Path(res2["month_data"]))
+            by_merchant = {t.merchant: t.category for t in view.transactions}
+            self.assertEqual(by_merchant["示例食堂"], "餐饮")
+            self.assertEqual(by_merchant["示例地铁"], "交通")
+            self.assertEqual(by_merchant["示例超市"], "购物")
+            # Item 1 & 3 remembered, item 2 not remembered
+            self.assertEqual(memory.lookup(data_dir, "示例食堂", "expense")["status"], "match")
+            self.assertEqual(memory.lookup(data_dir, "示例地铁", "expense")["status"], "none")
+            self.assertEqual(memory.lookup(data_dir, "示例超市", "expense")["category"], "购物")
+
     def test_questions_default_remember_wording_and_skill_welcome_contract(self):
         prompt = purpose_question(date="2026-12-01", merchant="示例小店", amount="12.00", source="支付宝")
         self.assertIn("我会记住这家店以后按这个分类", prompt)

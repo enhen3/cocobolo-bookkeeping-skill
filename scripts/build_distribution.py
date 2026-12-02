@@ -252,6 +252,34 @@ def verify_core(root):
     return metadata
 
 
+def refresh_hashes(root) -> dict:
+    """Recompute core_files_sha256 in distribution.json from the current files."""
+    root = Path(root).resolve()
+    dist_path = root / "distribution.json"
+    metadata = json.loads(dist_path.read_text(encoding="utf-8"))
+    old_map = dict(metadata.get("core_files_sha256") or {})
+    names = set(old_map.keys())
+    if (root / "constraints.txt").is_file():
+        names.add("constraints.txt")
+    updated: dict[str, str] = {}
+    changed: list[str] = []
+    for name in sorted(names):
+        path = root / name
+        if not path.is_file():
+            raise ValueError("missing core file declared in distribution.json: " + name)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        updated[name] = digest
+        if old_map.get(name) != digest:
+            changed.append(name)
+    metadata["core_files_sha256"] = updated
+    dist_path.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return {"refreshed": len(updated), "changed": changed}
+
+
 def validate_redskill(root, paths):
     if "SKILL.md" not in paths:
         raise ValueError("RedSkill requires root SKILL.md")
@@ -268,7 +296,7 @@ def validate_redskill(root, paths):
 
 
 def validate_skill_install(paths):
-    for required in ("SKILL.md", "LICENSE.txt", "COPYRIGHT.txt", "requirements.txt", "scripts/run_month.py"):
+    for required in ("SKILL.md", "LICENSE.txt", "COPYRIGHT.txt", "requirements.txt", "constraints.txt", "scripts/run_month.py"):
         if required not in paths:
             raise ValueError("skill-install requires " + required)
     disallowed = [p for p in paths if _is_skill_install_excluded(p) or "/__pycache__/" in p or p.startswith((".git/", ".venv/"))]
@@ -387,17 +415,27 @@ def build(root, variant, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
+        "--refresh-hashes",
+        action="store_true",
+        help="Recompute core_files_sha256 in distribution.json from the current files and exit.",
+    )
+    parser.add_argument(
         "--variant",
         choices=["github-full", "redskill", "skill-install", "skill-market"],
-        required=True,
+        required=False,
         help=(
             "github-full: full source; redskill: RedSkill package; "
             "skill-install: WorkBuddy / 豆包工作 install zip (SKILL.md at root, no tests/ or .github/); "
             "skill-market: WorkBuddy open-platform market upload zip (same files as skill-install + strict WorkBuddy validator)"
         ),
     )
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=False)
     args = parser.parse_args()
+    if args.refresh_hashes:
+        print(json.dumps(refresh_hashes(ROOT), ensure_ascii=False))
+        return
+    if not args.variant or not args.output:
+        parser.error("--variant and --output are required unless --refresh-hashes is set")
     print(json.dumps(build(ROOT, args.variant, args.output), ensure_ascii=False))
 
 

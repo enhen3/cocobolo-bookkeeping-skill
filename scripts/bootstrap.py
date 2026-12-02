@@ -83,11 +83,21 @@ def candidate_paths(data_dir: Path | None = None) -> list[Path]:
     return unique
 
 
-def pip_command(python: Path, requirements: Path, index_url: str) -> list[str]:
-    return [
+def pip_command(
+    python: Path,
+    requirements: Path,
+    index_url: str,
+    *,
+    constraints: Path | None = None,
+) -> list[str]:
+    command = [
         str(python), "-m", "pip", "install", "--disable-pip-version-check",
-        "--only-binary=:all:", "-r", str(requirements), "-i", index_url,
+        "--only-binary=:all:", "-r", str(requirements),
     ]
+    if constraints is not None:
+        command.extend(["-c", str(constraints)])
+    command.extend(["-i", index_url])
+    return command
 
 
 def discover(run=None, *, data_dir: Path | None = None) -> list[dict]:
@@ -177,10 +187,16 @@ def plan(data_dir: Path, *, consent_install_python: bool = False, discovered=Non
     }
 
 
-def install_requirements(python: Path, requirements: Path, run) -> dict:
+def install_requirements(
+    python: Path,
+    requirements: Path,
+    run,
+    *,
+    constraints: Path | None = None,
+) -> dict:
     errors = []
     for mirror in MIRRORS:
-        command = pip_command(python, requirements, mirror)
+        command = pip_command(python, requirements, mirror, constraints=constraints)
         completed = run(command)
         if completed == 0:
             return {"ok": True, "mirror": mirror, "command": command}
@@ -188,11 +204,22 @@ def install_requirements(python: Path, requirements: Path, run) -> dict:
     return {"ok": False, "tried": errors}
 
 
-def ensure(data_dir: Path, requirements: Path, *, consent_install_python: bool = False, run=None) -> dict:
+def ensure(
+    data_dir: Path,
+    requirements: Path,
+    *,
+    constraints: Path | None = None,
+    consent_install_python: bool = False,
+    run=None,
+) -> dict:
     """Create the private venv and install wheels. `run` returns an exit code."""
     from ledger import safe_output
     data_dir = safe_output(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
+    if constraints is None:
+        sibling = Path(requirements).resolve().parent / "constraints.txt"
+        if sibling.is_file():
+            constraints = sibling
     decision = plan(data_dir, consent_install_python=consent_install_python)
     if decision["action"] == "consent_required":
         return decision
@@ -213,10 +240,10 @@ def ensure(data_dir: Path, requirements: Path, *, consent_install_python: bool =
             return {"action": "failed", "message": "没能在家庭账单文件夹里准备运行环境。不会改系统 Python。", "exit": code}
     target = venv_python(venv)
     marker = venv / ".requirements-sha"
-    digest = _file_digest(requirements)
+    digest = _files_digest(requirements, constraints)
     if marker.is_file() and marker.read_text(encoding="utf-8").strip() == digest and _imports(target, runner):
         return {"action": "ready", "python": str(target), "mirror": "cached", "venv": str(venv)}
-    installed = install_requirements(target, requirements, runner)
+    installed = install_requirements(target, requirements, runner, constraints=constraints)
     if not installed["ok"]:
         return {"action": "failed", "message": "组件没能装上。已依次试过清华、阿里云和官方源。可以稍后再试。", "tried": installed["tried"]}
     if not _imports(target, runner):
@@ -228,6 +255,16 @@ def ensure(data_dir: Path, requirements: Path, *, consent_install_python: bool =
 def _file_digest(path: Path) -> str:
     import hashlib
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _files_digest(requirements: Path, constraints: Path | None) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    h.update(Path(requirements).read_bytes())
+    if constraints is not None and Path(constraints).is_file():
+        h.update(b"\n--constraints--\n")
+        h.update(Path(constraints).read_bytes())
+    return h.hexdigest()
 
 
 def _imports(python: Path, run) -> bool:
