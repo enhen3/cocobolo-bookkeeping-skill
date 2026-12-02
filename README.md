@@ -2,15 +2,27 @@
 
 帮家里把这个月的支付宝、微信和银行账单，整理成一份 Excel/WPS 能打开的月报，再导出能发微信的长图和 PDF。
 
-> ### [⬇ 下载安装包（household-ledger-skill-preview.zip）](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip)
+## 复制这句话发给你的 AI（推荐）
+
+把下面这句话原样发给你的 AI 助手，让它按 [AI 安装说明](INSTALL_FOR_AI.md) 帮你装好：
+
+```text
+请按 https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md 的说明，帮我安装 Cocobolo 记账技能，装好后告诉我下一步。
+```
+
+这是最省事的安装方式。适合能上网、也能在你这台电脑上下载解压和运行程序的助手（例如 Claude Code、Codex 等）。如果你用的是 **WorkBuddy** 或 **豆包工作（本地电脑模式）**，助手把文件放好后，通常还需要你在界面里点一次「导入技能」。没有实测过的其他助手，不承诺都能自己装完。
+
+小提示：如果上面的 `raw.githubusercontent.com` 链接或安装包链接暂时显示 404，说明文档或正式安装包还没有发到默认分支，稍后再试或向作者要安装包即可。
+
+> ### 或者手动 [⬇ 下载安装包（household-ledger-skill-preview.zip）](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip)
 >
 > **请用上面这个安装包。不要点 GitHub 页面上的「Code → Download ZIP」，那个是完整源码，不适合安装。**
 >
-> 也可以先看 [最新发布说明](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest)。如果链接暂时打不开，说明正式发布还没上线，请稍后再试，或向作者要安装包。
+> 也可以先看 [最新发布说明](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest)。
 
 作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261202 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
 
-*English summary: Turn monthly household statements from Alipay, WeChat Pay, and major Chinese banks into one Excel/WPS workbook plus a phone-friendly share image and PDF—processed locally in a folder you choose, with every unclear purpose confirmed by a person. [Download the install package (household-ledger-skill-preview.zip)](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip).*
+*English summary: Turn monthly household statements from Alipay, WeChat Pay, and major Chinese banks into one Excel/WPS workbook plus a phone-friendly share image and PDF—processed locally in a folder you choose, with every unclear purpose confirmed by a person. [Download the install package (household-ledger-skill-preview.zip)](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip), or paste to your local AI assistant: "Please follow https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md to install the Cocobolo bookkeeping skill and tell me the next step."*
 
 ---
 
@@ -31,7 +43,7 @@
 
 ## 三步上手
 
-1. **下载并解压安装包**
+1. **下载并解压安装包**（也可以先把上面那句话发给你的 AI，让它替你完成）
    点击顶部链接下载安装包，解压到一个新建的空文件夹。打开这个文件夹后，**第一层必须直接看到 `SKILL.md`**，以及 `scripts`、`examples`、`README.md`。如果解压后外面又套了一层文件夹，请进入里面那一层，直到直接看见 `SKILL.md`。不要只单独拷贝 `SKILL.md` 这一个文件。
 
 2. **导入到助手**

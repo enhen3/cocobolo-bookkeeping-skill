@@ -38,6 +38,32 @@ class DistributionTests(unittest.TestCase):
             self.assertIn(img, manifest["reviewed_images"])
             self.assertTrue((ROOT / img).is_file())
 
+    def test_install_for_ai_doc_and_readme_prompt(self):
+        manifest = json.loads((ROOT / "release-files.json").read_text(encoding="utf-8"))
+        self.assertIn("INSTALL_FOR_AI.md", manifest["files"])
+        install_path = ROOT / "INSTALL_FOR_AI.md"
+        self.assertTrue(install_path.is_file())
+
+        readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
+        raw_url = "https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md"
+        copy_prompt = f"请按 {raw_url} 的说明，帮我安装 Cocobolo 记账技能，装好后告诉我下一步。"
+        self.assertIn(raw_url, readme_text)
+        self.assertIn(copy_prompt, readme_text)
+
+        install_text = install_path.read_text(encoding="utf-8")
+        self.assertIn(
+            "https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip",
+            install_text,
+        )
+        self.assertIn("不需要 `sudo`", install_text)
+        self.assertIn("~/.claude/skills/household-ledger-skill/", install_text)
+        self.assertIn("%USERPROFILE%\\.claude\\skills\\household-ledger-skill\\", install_text)
+        self.assertIn("~/.agents/skills/household-ledger-skill/", install_text)
+        self.assertIn("%USERPROFILE%\\.agents\\skills\\household-ledger-skill\\", install_text)
+        self.assertIn("WorkBuddy", install_text)
+        self.assertIn("豆包工作", install_text)
+        self.assertIn("导入技能", install_text)
+
     def test_image_review_cannot_hide_text_or_non_documentation_files(self):
         raw = b"synthetic secret text"
         for name in ("scripts/hidden.jpg", "references/images/example.jpg"):
@@ -89,6 +115,7 @@ class DistributionTests(unittest.TestCase):
                 paths = archive.namelist()
             self.assertIn("SKILL.md", paths)
             self.assertIn("README.md", paths)
+            self.assertIn("INSTALL_FOR_AI.md", paths)
             self.assertIn("LICENSE.txt", paths)
             self.assertIn("COPYRIGHT.txt", paths)
             self.assertIn("requirements.txt", paths)
