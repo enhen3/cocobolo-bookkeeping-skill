@@ -12,6 +12,7 @@
 - 2026-12-02: Fit all 10 「明细」 columns onto one landscape A4 width at 100% scale (still no `fitToPage`), wrap long merchant/note cells with dynamic row heights, and repeat rows 1–4 via sheet-local `Print_Titles` so headers never bleed onto 「总览」 or 「分类汇总」.
 - 2026-12-02: Remove the 200-row cap on 「明细」 validations/formatting and 「分类汇总」 pending totals, reject duplicate transaction ids on read-back, auto-detect GBK/GB18030 for Alipay/bank CSVs, validate calendar dates and split-column signs, support 3+ household members on the share image, reuse private standalone Python across bootstrap runs, and align prompt categories with the taxonomy.
 - 2026-12-02: Add the `skill-install` zip variant (`scripts/build_distribution.py --variant skill-install`) with `SKILL.md` at archive root, GPL notices preserved, and `tests/` + `.github/` excluded. README now tells ordinary users how to unzip that install package into a folder and import it in WorkBuddy or 豆包工作.
+- 2026-12-02: Add the `skill-market` zip variant (`scripts/build_distribution.py --variant skill-market`) with a dependency-free Tencent WorkBuddy open-platform validator (root `SKILL.md`, 8 required frontmatter keys, `household-ledger-skill` name check, ≤3 `examples_zh`/`examples_en` inline entries, quoted `: ` check, ≤3 MiB compressed/uncompressed, directory depth ≤2, and no `__MACOSX`/`.DS_Store`/dot-dirs) and update `SKILL.md` frontmatter with quoted values and 3 Chinese/English examples.
 
 ## 2026-11-05 — Cocobolo branding
 

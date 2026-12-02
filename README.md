@@ -46,6 +46,8 @@ WorkBuddy 自己带了 Python。第一次整理时，技能会在你指定的家
 
 Claude、Codex、DeepSeek、Kimi 这一类如果能在你的电脑上跑技能脚本，也可以试。这里没有承诺它们一定能用。无论哪一个，都不需要你自己敲命令。
 
+维护者如需向腾讯 WorkBuddy 开放平台技能市场上架，请用 `scripts/build_distribution.py --variant skill-market` 生成并校验上传包，详见 [分发说明](references/distribution.md)。
+
 ## 支持哪些账单
 
 | 来源 | 这一版能读的 | 请你帮忙的情况 |

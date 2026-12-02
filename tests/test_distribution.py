@@ -96,6 +96,186 @@ class DistributionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "redskill build requires"):
                 dist.build(extracted, "redskill", tmp / "impossible-red.zip")
 
+    def test_skill_market_zip_builds_from_repo_and_passes_validator(self):
+        metadata = json.loads((ROOT / "distribution.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="ledger-skill-market-test-") as directory:
+            tmp = Path(directory)
+            install_zip = tmp / "skill-install.zip"
+            market_zip = tmp / "skill-market.zip"
+            dist.build(ROOT, "skill-install", install_zip)
+            receipt = dist.build(ROOT, "skill-market", market_zip)
+            self.assertEqual(receipt["build_kind"], "skill-market")
+            validation = receipt["skill_market_validation"]
+            self.assertTrue(validation["root_skill_md"])
+            self.assertEqual(validation["name"], "household-ledger-skill")
+            self.assertEqual(validation["examples_zh_count"], 3)
+            self.assertEqual(validation["examples_en_count"], 3)
+            self.assertLessEqual(validation["max_dir_depth"], 2)
+            self.assertLessEqual(validation["uncompressed_bytes"], 3 * 1024 * 1024)
+            self.assertLessEqual(validation["compressed_bytes"], 3 * 1024 * 1024)
+
+            with zipfile.ZipFile(install_zip) as inst_arc, zipfile.ZipFile(market_zip) as mkt_arc:
+                self.assertEqual(mkt_arc.namelist(), inst_arc.namelist())
+                paths = mkt_arc.namelist()
+                extracted = tmp / "unpacked"
+                mkt_arc.extractall(extracted)
+
+            self.assertIn("SKILL.md", paths)
+            self.assertFalse(any(p.startswith("__MACOSX") or ".DS_Store" in p for p in paths))
+            self.assertEqual(dist.verify_core(extracted)["candidate_version"], metadata["candidate_version"])
+            post_check = dist.validate_skill_market(extracted, paths, archive_path=market_zip)
+            self.assertEqual(post_check["name"], "household-ledger-skill")
+
+            # Repacking skill-market is deterministic and cannot escalate
+            repacked = tmp / "skill-market-repacked.zip"
+            dist.build(extracted, "skill-market", repacked)
+            self.assertEqual(hashlib.sha256(market_zip.read_bytes()).hexdigest(),
+                             hashlib.sha256(repacked.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "full build requires"):
+                dist.build(extracted, "github-full", tmp / "impossible-full.zip")
+            with self.assertRaisesRegex(ValueError, "redskill build requires"):
+                dist.build(extracted, "redskill", tmp / "impossible-red.zip")
+
+    def _make_synthetic_market_dir(self, root: Path, skill_md: str, extra_files=()):
+        base_files = {
+            "SKILL.md": skill_md,
+            "LICENSE.txt": "GPL-2.0-only",
+            "COPYRIGHT.txt": "Copyright",
+            "requirements.txt": "openpyxl==3.1.5\n",
+            "scripts/run_month.py": "# stub\n",
+        }
+        for rel, content in base_files.items():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8", newline="\n")
+        paths = list(base_files.keys())
+        for rel in extra_files:
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("synthetic\n", encoding="utf-8", newline="\n")
+            paths.append(rel)
+        return sorted(paths)
+
+    @staticmethod
+    def _valid_synthetic_skill_md(**overrides) -> str:
+        fields = {
+            "name": "household-ledger-skill",
+            "display_name": '"Cocobolo_AI记账skill"',
+            "display_name_en": '"Cocobolo AI Bookkeeping"',
+            "description": '"Synthetic description"',
+            "description_zh": '"合成中文简介"',
+            "description_en": '"Synthetic English description"',
+            "version": '"1.0.0-preview.20261201"',
+            "author": '"Cocobolo（Soren）"',
+            "examples_zh": '["示例一", "示例二", "示例三"]',
+            "examples_en": '["Example one", "Example two", "Example three"]',
+        }
+        for key, value in overrides.items():
+            if value is None:
+                fields.pop(key, None)
+            else:
+                fields[key] = value
+        lines = ["---"] + [f"{k}: {v}" for k, v in fields.items()] + ["---", "", "# Body", ""]
+        return "\n".join(lines)
+
+    def test_skill_market_validator_rejects_invalid_frontmatter_and_paths(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-market-neg-") as directory:
+            tmp = Path(directory)
+
+            # Baseline valid synthetic package (including depth-2 path) passes
+            ok_root = tmp / "ok"
+            ok_paths = self._make_synthetic_market_dir(
+                ok_root,
+                self._valid_synthetic_skill_md(),
+                extra_files=("references/third-party-notices/x.txt",),
+            )
+            checked = dist.validate_skill_market(ok_root, ok_paths)
+            self.assertEqual(checked["max_dir_depth"], 2)
+
+            # Missing required key
+            missing_root = tmp / "missing-key"
+            missing_paths = self._make_synthetic_market_dir(
+                missing_root, self._valid_synthetic_skill_md(author=None)
+            )
+            with self.assertRaisesRegex(ValueError, "missing or empty required frontmatter key: author"):
+                dist.validate_skill_market(missing_root, missing_paths)
+
+            # 4 examples (> 3)
+            four_root = tmp / "four-examples"
+            four_paths = self._make_synthetic_market_dir(
+                four_root,
+                self._valid_synthetic_skill_md(examples_zh='["一", "二", "三", "四"]'),
+            )
+            with self.assertRaisesRegex(ValueError, "examples_zh allows at most 3"):
+                dist.validate_skill_market(four_root, four_paths)
+
+            # Uppercase name
+            upper_root = tmp / "upper-name"
+            upper_paths = self._make_synthetic_market_dir(
+                upper_root,
+                self._valid_synthetic_skill_md(name="Household-Ledger-Skill"),
+            )
+            with self.assertRaisesRegex(ValueError, "name must match"):
+                dist.validate_skill_market(upper_root, upper_paths)
+
+            # Wrong lowercase name
+            wrong_name_root = tmp / "wrong-name"
+            wrong_name_paths = self._make_synthetic_market_dir(
+                wrong_name_root,
+                self._valid_synthetic_skill_md(name="other-skill"),
+            )
+            with self.assertRaisesRegex(ValueError, "name must equal"):
+                dist.validate_skill_market(wrong_name_root, wrong_name_paths)
+
+            # Unquoted colon-space value
+            colon_root = tmp / "unquoted-colon"
+            colon_paths = self._make_synthetic_market_dir(
+                colon_root,
+                self._valid_synthetic_skill_md(description="Note: unquoted colon breaks YAML"),
+            )
+            with self.assertRaisesRegex(ValueError, "unquoted ': '"):
+                dist.validate_skill_market(colon_root, colon_paths)
+
+            # Quoted colon-space value is accepted
+            quoted_colon_root = tmp / "quoted-colon"
+            quoted_colon_paths = self._make_synthetic_market_dir(
+                quoted_colon_root,
+                self._valid_synthetic_skill_md(description='"Note: quoted colon is fine"'),
+            )
+            self.assertEqual(
+                dist.validate_skill_market(quoted_colon_root, quoted_colon_paths)["name"],
+                "household-ledger-skill",
+            )
+
+            # Depth 3 path rejected
+            deep_root = tmp / "depth-3"
+            deep_paths = self._make_synthetic_market_dir(
+                deep_root,
+                self._valid_synthetic_skill_md(),
+                extra_files=("a/b/c/x.txt",),
+            )
+            with self.assertRaisesRegex(ValueError, "directory depth exceeds 2"):
+                dist.validate_skill_market(deep_root, deep_paths)
+
+            # __MACOSX and .DS_Store entries rejected
+            mac_root = tmp / "macosx"
+            mac_paths = self._make_synthetic_market_dir(
+                mac_root,
+                self._valid_synthetic_skill_md(),
+                extra_files=("__MACOSX/SKILL.md",),
+            )
+            with self.assertRaisesRegex(ValueError, "macOS metadata"):
+                dist.validate_skill_market(mac_root, mac_paths)
+
+            ds_root = tmp / "ds-store"
+            ds_paths = self._make_synthetic_market_dir(
+                ds_root,
+                self._valid_synthetic_skill_md(),
+                extra_files=("scripts/.DS_Store",),
+            )
+            with self.assertRaisesRegex(ValueError, "macOS metadata"):
+                dist.validate_skill_market(ds_root, ds_paths)
+
     def test_redskill_rejects_unsupported_file_instead_of_silently_dropping(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
