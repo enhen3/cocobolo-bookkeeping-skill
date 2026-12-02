@@ -27,11 +27,13 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.page import PageMargins
+from openpyxl.worksheet.pagebreak import Break
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from history import normalize_history
 from insights import EMPTY_INSIGHTS_TEXT, INSIGHTS_TITLE, compute_insights
 from month_view import MonthView, compared, fmt
+from questions import format_pending_banner
 from taxonomy import CATEGORIES, EXPENSE_NAMES, INCOME_NAMES, STATUSES, color, emoji, kind
 
 PAGE = "F6F1EA"
@@ -48,6 +50,8 @@ SURPLUS_BG = "E5F3F2"
 PENDING = "9A6700"
 PENDING_BG = "FBF0D9"
 HEADER = "3A3530"
+# A4 landscape 210mm minus top 0.35in and bottom 0.30in ≈ 548 pt at 72 dpi.
+LANDSCAPE_A4_USABLE_PT = 548
 CHIP = "F3EDE4"
 OCT_COL = "B8A99A"
 NOV_COL = "C45C3E"
@@ -120,6 +124,39 @@ def _disable_fit(ws):
     ws.page_setup.fitToHeight = 0
     ws.page_setup.scale = 100
     ws.sheet_properties.pageSetUpPr.fitToPage = False
+
+def _row_height(ws, row: int) -> float:
+    value = ws.row_dimensions[row].height
+    return float(value) if value else 15.0
+
+
+def _rows_height(ws, start: int, end: int) -> float:
+    return sum(_row_height(ws, row) for row in range(start, end + 1))
+
+
+def _fit_cumulative_to_pages(ws, cat_start: int) -> None:
+    """Keep the category table on one page, or start it on a new page with titles repeated.
+
+    Never uses fitToPage. Rows 1-4 are already sheet-local print titles.
+    """
+    last = ws.max_row
+    if ws.print_area:
+        # A1:L42 style
+        try:
+            last = int("".join(ch for ch in ws.print_area.split(":")[-1] if ch.isdigit()) or last)
+        except ValueError:
+            pass
+    total = _rows_height(ws, 1, last)
+    if total <= LANDSCAPE_A4_USABLE_PT:
+        return
+    # Break just before the category section so page 2 starts with repeated
+    # year titles (rows 1-4) plus the full category table and its own header.
+    title_h = _rows_height(ws, 1, 4)
+    table_h = _rows_height(ws, cat_start, last)
+    if title_h + table_h <= LANDSCAPE_A4_USABLE_PT and cat_start > 5:
+        # openpyxl Break id is the last row of the preceding page
+        ws.row_breaks.append(Break(id=cat_start - 1))
+
 
 
 def _direction_formula(row: int) -> str:
@@ -305,11 +342,7 @@ def build_workbook(
     ws.row_dimensions[15].height = 8
 
     if view.pending:
-        bits = []
-        for txn in view.pending[:2]:
-            bits.append(f"{txn.date[5:]}  {txn.member}  「{txn.merchant}」  {fmt(txn.amount)} 元（{txn.source}）  {txn.note or '用途还没确认'}")
-        extra = f"  另有 {len(view.pending) - 2} 笔" if len(view.pending) > 2 else ""
-        callout = "  待确认  ·  " + "；".join(bits) + extra
+        callout = "  " + format_pending_banner(view.pending)
     else:
         callout = "  没有待确认的账单。"
     merge_fill(16, 2, 16, 12, PENDING_BG, font(9, color=PENDING), callout)
@@ -839,19 +872,21 @@ def _build_cumulative_sheet(wb: Workbook, view: MonthView, hist: list[MonthView]
     trend.series[1].tx = SeriesLabel(v="净支出")
     trend.x_axis.tickLblSkip = 1
     trend.graphical_properties = no_line()
-    chart_bottom = max(m_total_row, 23)
+    # Keep the chart only as tall as the monthly table (plus a short minimum),
+    # so the category table can stay on the same landscape page when history is short.
+    chart_bottom = max(m_total_row, 17)
     trend.anchor = TwoCellAnchor(
         editAs="twoCell",
         _from=AnchorMarker(col=7, colOff=0, row=11, rowOff=0),
         to=AnchorMarker(col=12, colOff=0, row=chart_bottom, rowOff=0),
     )
     cum.add_chart(trend)
-    for r in range(m_total_row + 1, chart_bottom + 2):
+    for r in range(m_total_row + 1, chart_bottom + 1):
         if cum.row_dimensions[r].height is None:
             cum.row_dimensions[r].height = 16
 
     # Section 2: Category-by-month table (expense categories with emoji + months + 合计)
-    cat_start = chart_bottom + 2
+    cat_start = chart_bottom + 1
     c_fill(cat_start, 2, cat_start, max_content_col, PAGE, font(13, True, INK), "各月分类支出（元）")
     cum.row_dimensions[cat_start].height = 20
 
@@ -903,7 +938,7 @@ def _build_cumulative_sheet(wb: Workbook, view: MonthView, hist: list[MonthView]
         sum_cell.border = THIN
         sum_cell.number_format = "#,##0.00"
         sum_cell.alignment = Alignment(horizontal="right", vertical="center")
-        cum.row_dimensions[row].height = 19
+        cum.row_dimensions[row].height = 18
 
     cat_last = cat_first + len(cat_rows_data) - 1
     cat_total_row = cat_last + 1
@@ -944,4 +979,5 @@ def _build_cumulative_sheet(wb: Workbook, view: MonthView, hist: list[MonthView]
     cum.page_margins = PageMargins(left=0.35, right=0.35, top=0.35, bottom=0.30, header=0, footer=0)
     cum.print_area = f"A1:{get_column_letter(max_content_col + 1)}{cat_total_row + 1}"
     _disable_fit(cum)
+    _fit_cumulative_to_pages(cum, cat_start)
     return cum

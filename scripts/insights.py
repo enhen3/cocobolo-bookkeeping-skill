@@ -78,7 +78,42 @@ def _category_increase_fact(
     return best[2] if best else None
 
 
-def _large_expense_fact(view: MonthView) -> dict | None:
+# 居住里常见的固定支出，不算「单笔异常大额」
+FIXED_HOUSING_HINTS = ("房东", "房租", "租金", "物业", "水电", "电费", "水费", "燃气", "煤气", "暖气", "管理费")
+
+
+def _similar_amount(current: Decimal, previous: Decimal) -> bool:
+    if previous <= 0 or current <= 0:
+        return False
+    return abs(current - previous) <= previous * RECURRING_TOLERANCE
+
+
+def _looks_like_housing_fixed(txn) -> bool:
+    if txn.category != "居住":
+        return False
+    blob = f"{txn.merchant} {txn.note or ''}"
+    return any(hint in blob for hint in FIXED_HOUSING_HINTS)
+
+
+def _is_recurring_fixed_expense(txn, prior_views: list[MonthView]) -> bool:
+    """Exclude rent/物业-style housing and same-merchant similar amounts from prior months."""
+    if _looks_like_housing_fixed(txn):
+        return True
+    norm = memory.normalize_merchant(txn.merchant)
+    if not norm:
+        return False
+    for prior in prior_views:
+        for other in prior.confirmed:
+            if kind(other.category) != "expense" or other.amount <= 0:
+                continue
+            if memory.normalize_merchant(other.merchant) != norm:
+                continue
+            if _similar_amount(txn.amount, other.amount):
+                return True
+    return False
+
+
+def _large_expense_fact(view: MonthView, prior_views: list[MonthView] | None = None) -> dict | None:
     expenses = [
         txn for txn in view.confirmed
         if kind(txn.category) == "expense" and txn.amount > 0
@@ -87,7 +122,10 @@ def _large_expense_fact(view: MonthView) -> dict | None:
         return None
     median_amt = _median([txn.amount for txn in expenses])
     threshold = max(MIN_LARGE_EXPENSE_YUAN, median_amt * LARGE_EXPENSE_MEDIAN_MULTIPLIER)
-    qualifying = [txn for txn in expenses if txn.amount >= threshold]
+    qualifying = [
+        txn for txn in expenses
+        if txn.amount >= threshold and not _is_recurring_fixed_expense(txn, prior_views or [])
+    ]
     if not qualifying:
         return None
     qualifying.sort(key=lambda txn: (-txn.amount, txn.date, txn.txn_id))
@@ -215,7 +253,7 @@ def compute_insights(
     if cat_fact is not None:
         facts.append(cat_fact)
 
-    large_fact = _large_expense_fact(view)
+    large_fact = _large_expense_fact(view, prior_views)
     if large_fact is not None:
         facts.append(large_fact)
 

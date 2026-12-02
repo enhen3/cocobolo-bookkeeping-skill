@@ -270,6 +270,10 @@ class NextMonthAndCumulativeTests(unittest.TestCase):
                 self.assertFalse(cum.sheet_properties.pageSetUpPr.fitToPage)
                 self.assertEqual(cum.page_setup.scale, 100)
                 self.assertEqual(cum.print_title_rows, "$1:$4")
+                from export_workbook import LANDSCAPE_A4_USABLE_PT, _rows_height
+                last = int("".join(ch for ch in str(cum.print_area).split(":")[-1] if ch.isdigit()))
+                self.assertLessEqual(_rows_height(cum, 1, last), LANDSCAPE_A4_USABLE_PT)
+                self.assertEqual(list(cum.row_breaks.brk), [])
                 self.assertIsNone(wb12["总览"].print_title_rows)
                 self.assertIsNone(wb12["分类汇总"].print_title_rows)
                 cum_idx = str(wb12.sheetnames.index("累计"))
@@ -277,7 +281,7 @@ class NextMonthAndCumulativeTests(unittest.TestCase):
 
                 # Category-by-month table includes 餐饮 total = 500 + 700 + 900 = 2100
                 food_row = None
-                for r in range(25, cum.max_row + 1):
+                for r in range(11, cum.max_row + 1):
                     if cum.cell(r, 3).value == "餐饮":
                         food_row = r
                         break
@@ -531,6 +535,112 @@ class InsightsTests(unittest.TestCase):
                 self.assertEqual(wb_demo["总览"]["B18"].value.strip(), insights.INSIGHTS_TITLE)
             finally:
                 wb_demo.close()
+
+
+    def test_large_expense_skips_recurring_fixed(self):
+        # 居住 + 房东/物业 is excluded even without a prior month
+        housing = _make_view("2026-12", [
+            ("2026-12-01", "餐饮", "示例早餐", "40.00", "已确认", ""),
+            ("2026-12-02", "餐饮", "示例午餐", "50.00", "已确认", ""),
+            ("2026-12-03", "日用", "示例超市", "80.00", "已确认", ""),
+            ("2026-12-07", "居住", "示例房东", "2250.00", "已确认", "房租"),
+            ("2026-12-07", "居住", "示例物业", "250.00", "已确认", ""),
+        ])
+        facts = insights.compute_insights(housing)
+        self.assertFalse(any(f["kind"] == "large_expense" for f in facts), facts)
+        self._assert_no_advice(facts)
+
+        # Same merchant and similar amount (±10%) in a prior month is excluded
+        prior = _make_view("2026-11", [
+            ("2026-11-01", "餐饮", "示例早餐", "40.00", "已确认", ""),
+            ("2026-11-08", "教育", "示例培训班", "800.00", "已确认", ""),
+        ])
+        current = _make_view("2026-12", [
+            ("2026-12-01", "餐饮", "示例早餐", "42.00", "已确认", ""),
+            ("2026-12-02", "餐饮", "示例午餐", "50.00", "已确认", ""),
+            ("2026-12-08", "教育", "示例培训班", "820.00", "已确认", ""),  # +2.5% vs 800
+        ])
+        facts_r = insights.compute_insights(current, history=[prior, current])
+        self.assertFalse(any(f["kind"] == "large_expense" for f in facts_r), facts_r)
+
+        # A new one-off large spend is still reported; recurring rent is skipped
+        mixed = _make_view("2026-12", [
+            ("2026-12-01", "餐饮", "示例早餐", "40.00", "已确认", ""),
+            ("2026-12-02", "餐饮", "示例午餐", "50.00", "已确认", ""),
+            ("2026-12-03", "日用", "示例超市", "80.00", "已确认", ""),
+            ("2026-12-07", "居住", "示例房东", "2250.00", "已确认", ""),
+            ("2026-12-20", "购物", "示例大件店", "900.00", "已确认", ""),
+        ])
+        facts_m = insights.compute_insights(mixed, history=[prior, mixed])
+        large = [f for f in facts_m if f["kind"] == "large_expense"]
+        self.assertEqual(len(large), 1)
+        self.assertIn("示例大件店", large[0]["text"])
+        self.assertNotIn("示例房东", large[0]["text"])
+        self._assert_no_advice(facts_m)
+
+    def test_pending_banner_hides_bank_serial_and_long_history_breaks_cleanly(self):
+        from export_workbook import LANDSCAPE_A4_USABLE_PT, _rows_height, workbook_bytes
+        from questions import BANK_SERIAL_LABEL, display_merchant, format_pending_banner, purpose_question
+
+        self.assertEqual(display_merchant("202612-08-279"), BANK_SERIAL_LABEL)
+        self.assertEqual(display_merchant("T20261103-08"), BANK_SERIAL_LABEL)
+        self.assertEqual(display_merchant("示例超市"), "示例超市")
+        prompt = purpose_question(date="2026-12-03", merchant="202612-08-279", amount="147.20", source="招商银行")
+        self.assertIn(BANK_SERIAL_LABEL, prompt)
+        self.assertNotIn("202612-08-279", prompt)
+
+        view = _make_view("2026-12", [
+            ("2026-12-03", "购物", "202612-08-279", "147.20", "待确认", "202612-08-279"),
+            ("2026-12-05", "购物", "202612-10-964", "214.13", "待确认", ""),
+            ("2026-12-11", "购物", "202612-19-971", "4.60", "待确认", ""),
+            ("2026-12-12", "购物", "示例超市", "80.00", "已确认", ""),
+        ])
+        view.transactions[0].source = "招商银行"
+        view.transactions[0].member = "爱人"
+        view.transactions[1].source = "招商银行"
+        view.transactions[1].member = "爱人"
+        view.transactions[2].source = "招商银行"
+        view.transactions[2].member = "我"
+        banner = format_pending_banner(view.pending)
+        self.assertIn("12-03 招商银行 147.20 元（爱人）", banner)
+        self.assertIn("另有 1 笔", banner)
+        self.assertNotIn("202612-08-279", banner)
+        self.assertNotIn("202612-10-964", banner)
+
+        wb = openpyxl.load_workbook(io.BytesIO(workbook_bytes(view)))
+        try:
+            callout = str(wb["总览"]["B16"].value)
+            self.assertIn("12-03 招商银行 147.20 元（爱人）", callout)
+            self.assertIn("另有 1 笔", callout)
+            self.assertNotIn("202612-08-279", callout)
+        finally:
+            wb.close()
+        self.assertTrue(png_bytes(view).startswith(bytes((0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10))))
+
+        # 12 stored months cannot fit on one landscape page: break before the category table
+        months = []
+        for index in range(1, 13):
+            mon = f"2026-{index:02d}"
+            months.append(_make_view(mon, [
+                (f"{mon}-05", "工资收入", "示例公司", "10000.00", "已确认", ""),
+                (f"{mon}-08", "餐饮", "示例食堂", "800.00", "已确认", ""),
+                (f"{mon}-10", "居住", "示例房东", "2500.00", "已确认", ""),
+            ]))
+        long_wb = openpyxl.load_workbook(io.BytesIO(workbook_bytes(months[-1], history=months)))
+        try:
+            cum = long_wb["累计"]
+            self.assertFalse(cum.sheet_properties.pageSetUpPr.fitToPage)
+            self.assertEqual(cum.page_setup.scale, 100)
+            breaks = [brk.id for brk in (cum.row_breaks.brk or [])]
+            self.assertEqual(len(breaks), 1)
+            title_row = next(r for r in range(1, cum.max_row + 1) if cum.cell(r, 2).value == "各月分类支出（元）")
+            self.assertEqual(breaks[0], title_row - 1)
+            last = int("".join(ch for ch in str(cum.print_area).split(":")[-1] if ch.isdigit()))
+            self.assertLessEqual(_rows_height(cum, 1, 4) + _rows_height(cum, title_row, last), LANDSCAPE_A4_USABLE_PT)
+        finally:
+            long_wb.close()
+
+
 
 
 if __name__ == "__main__":

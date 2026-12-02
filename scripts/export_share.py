@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from insights import EMPTY_INSIGHTS_TEXT, INSIGHTS_TITLE, compute_insights
 from month_view import MonthView, compared, fmt
+from questions import format_pending_item
 from taxonomy import color, emoji, kind
 
 PAGE = (246, 241, 234)
@@ -180,8 +181,12 @@ def render_share(
         _round(draw, (20, y, 370, y + 64), 16, PENDING_BG)
         pending_title = "待确认 · 未计入净支出" if len(view.pending) == 1 else f"待确认 · 未计入净支出（共 {len(view.pending)} 笔）"
         text(32, y + 8, pending_title, tiny, PENDING)
-        text(32, y + 26, f"{txn.date[5:]}  {txn.member}  「{txn.merchant}」  {fmt(txn.amount)} 元", body, INK)
-        text(32, y + 44, (txn.note or "用途还没确认") + " · " + txn.source, micro, MUTED)
+        item = format_pending_item(
+            date=txn.date, source=txn.source, amount=txn.amount, member=txn.member, merchant=txn.merchant,
+        )
+        text(32, y + 26, item, body, INK)
+        extra = f"另有 {len(view.pending) - 1} 笔" if len(view.pending) > 1 else "未计入本月净支出"
+        text(32, y + 44, extra, micro, MUTED)
         y += 76
 
     # Insights card: 这个月值得注意的 3 件事

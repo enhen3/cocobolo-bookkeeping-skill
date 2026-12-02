@@ -27,6 +27,7 @@ from questions import (
     DATA_LINE,
     conflict_question,
     duplicate_question,
+    display_merchant,
     grouped_purpose_question,
     purpose_question,
     refund_question,
@@ -1287,7 +1288,7 @@ def run_month_pipeline(
                     "kind": "transfer",
                     "ids": [row["id"]],
                     "text": (
-                        f"{row['date']} 有一笔 {abs_amt} 元「{merchant}」（{source_label}），"
+                        f"{row['date']} 有一笔 {abs_amt} 元「{display_merchant(merchant)}」（{source_label}），"
                         "看起来像内部划转、代付或借款。这笔要跳过不计收支吗？\n" + DATA_LINE
                     ),
                     "options": ["是内部划转/代付/借款（不计收支）", "不是，按普通收支分类", "先这样（待确认）"],
