@@ -98,10 +98,25 @@ def duplicate_question(
     return body + "\n" + DATA_LINE if include_footer else body
 
 
+def _unclear_line(merchant: str, direction: str, plural: bool = False) -> str:
+    """Why we ask: bank serials have no merchant at all; income asks for income type."""
+    what = "收入" if direction == "income" else "开支"
+    ask = f"这些都是什么{what}？" if plural else f"这是什么{what}？"
+    if display_merchant(merchant) == BANK_SERIAL_LABEL:
+        return f"账单只有一串流水号，看不出用途。{ask}"
+    return f"账单只写了对方名字，看不出用途。{ask}"
+
+
 def purpose_question(
-    *, date: str, merchant: str, amount: str, source: str, include_footer: bool = True
+    *, date: str, merchant: str, amount: str, source: str, include_footer: bool = True,
+    direction: str = "expense",
 ) -> str:
-    body = f"{date} 付给「{display_merchant(merchant)}」{_money(amount)} 元（{source}）。账单只有商户名，看不出用途。这是什么开支？"
+    verb = "从" if direction == "income" else "付给"
+    tail = "收到 " if direction == "income" else ""
+    body = (
+        f"{date} {verb}「{display_merchant(merchant)}」{tail}{_money(amount)} 元（{source}）。"
+        + _unclear_line(merchant, direction)
+    )
     if not include_footer:
         return body
     return body + "\n" + CATEGORY_LINE + "\n" + MEMORY_RULE_LINE + "\n" + DATA_LINE
@@ -115,6 +130,7 @@ def grouped_purpose_question(
     items: list[tuple[str, str]],
     sources: list[str],
     include_footer: bool = True,
+    direction: str = "expense",
 ) -> str:
     shown = items[:6]
     detail_parts = [f"{dt[5:]} {_money(amt)} 元" for dt, amt in shown]
@@ -124,7 +140,7 @@ def grouped_purpose_question(
     source_text = "、".join(dict.fromkeys(sources)) if sources else "账单"
     body = (
         f"「{display_merchant(merchant)}」这个月有 {count} 笔，共 {_money(total_amount)} 元"
-        f"（{detail_text}；来源：{source_text}）。账单只有商户名，看不出用途。这些都是什么开支？"
+        f"（{detail_text}；来源：{source_text}）。" + _unclear_line(merchant, direction, plural=True)
     )
     if not include_footer:
         return body
@@ -229,6 +245,7 @@ def questions_for_rows(rows: list[dict], *, missing_sources: list[str] | None = 
                     merchant=row.get("merchant") or row.get("description", ""),
                     amount=str(abs(Decimal(row["amount"]))),
                     source=row.get("source_label") or row.get("source_type", "账单"),
+                    direction="income" if Decimal(row["amount"]) > 0 else "expense",
                 ),
             })
     if missing_sources:

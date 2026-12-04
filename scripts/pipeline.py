@@ -1485,6 +1485,7 @@ def run_month_pipeline(
                         amount=first["abs_amt"],
                         source=first["source_label"],
                         include_footer=False,
+                        direction=direction,
                     )
                 else:
                     sorted_items = sorted(
@@ -1498,6 +1499,7 @@ def run_month_pipeline(
                         items=sorted_items,
                         sources=[item["source_label"] for item in group],
                         include_footer=False,
+                        direction=direction,
                     )
                 base_options = list(INCOME_NAMES if direction == "income" else EXPENSE_NAMES) + [
                     "内部划转/代付/借款（不计收支）",

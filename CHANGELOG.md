@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- 2026-12-04: 开场白不再说账单「不上传」，改为说明账单存在本地、整理时读到的内容可能经过助手的模型服务，与 README「隐私」和 `references/privacy.md` 一致；README 删去过期的 404 提示；`references/visual-demo.md` 标明 Fava 自 1.0 起为可选并改用 `requirements-fava.txt`。
+- 2026-12-04: 用途提问按收支方向措辞：收入写成「从「对方」收到 … 这是什么收入？」，不再写成「付给 … 这是什么开支」；只有银行流水号时说「账单只有一串流水号」，不再说「只有商户名」。
+
 ## 1.0.0-preview.20261203 (share-ready polish)
 
 - 2026-12-02: 新增 `constraints.txt` 锁定全部 16 个依赖版本（与 `references/dependency-license-snapshot.json` 完全一致），`scripts/bootstrap.py` 安装时自动传入 `-c constraints.txt` 并将约束文件纳入缓存摘要，CI 同步使用 `-c constraints.txt`，确保分享给他人后安装结果长期可复现。
