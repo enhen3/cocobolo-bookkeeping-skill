@@ -512,7 +512,7 @@ def build_workbook(
     merge_fill(
         footer, 2, footer, 12, PAGE, font(8, color=MUTED),
         "请在「明细」用下拉改分类、说明、状态，不要改交易编号和金额。总览与分类汇总下次整理时按明细重算。"
-        "手机上看图表可能不全，分享请用一并导出的一页 PDF / 长图。",
+        "手机上看图表可能不全，建议在电脑上打开看图表。",
     )
     ws.row_dimensions[footer].height = 24
     ws.page_setup.orientation = "portrait"

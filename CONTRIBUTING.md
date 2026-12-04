@@ -36,12 +36,12 @@ python -m venv .venv
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Windows 上解释器在 `.venv/Scripts/python.exe`。演示数字应为收入 14500.00、净支出 7798.90、结余 6701.10、待确认 320.00。同一目录再跑一次，工作簿、长图和 PDF 的字节应保持不变。
+Windows 上解释器在 `.venv/Scripts/python.exe`。演示数字应为收入 14500.00、净支出 7798.90、结余 6701.10、待确认 320.00。同一目录再跑一次，工作簿的字节应保持不变。
 
 默认测试不安装可选查看器。需要时另装 `requirements-fava.txt`，再跑 `tests/test_visualization.py`。
 
 ## 提交时注意
 
 - 家庭能看见的文案用简体中文。代码里的名字可以用英文。
-- 不要把生成的 xlsx、png、pdf 或账本提交进仓库。
+- 不要把生成的 xlsx 或账本提交进仓库。
 - 不要在源码里写真实家庭路径。隐私检查会拒绝 `/Users/` 和 `/home/` 这种绝对路径，以及 16 到 19 位连续数字。

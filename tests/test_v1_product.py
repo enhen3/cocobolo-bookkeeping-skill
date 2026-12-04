@@ -1,4 +1,4 @@
-"""Consumer v1: workbook, share image, bank parsers, bootstrap and read-back."""
+"""Consumer v1: workbook, bank parsers, bootstrap and read-back."""
 import sys
 import tempfile
 import unittest
@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from bootstrap import MIRRORS, pip_command, plan
-from export_share import pdf_bytes, png_bytes
 from export_workbook import workbook_bytes
 from month_view import load_month
 from parsers.banks import PASSWORD_MESSAGE, ParseError, PasswordRequired, ScannedStatement, parse_statement
@@ -39,11 +38,13 @@ class DemoMonthTests(unittest.TestCase):
             self.assertEqual(first["pending_count"], 1)
             self.assertEqual(first["pending_amount"], "320.00")
             self.assertEqual(first["sources_parsed"], 40)
-            for key in ("workbook", "share_png", "share_pdf", "ledger"):
+            self.assertEqual(first["close_status"], "provisional")
+            self.assertIn("1 笔待确认", first["status_text"])
+            self.assertNotIn("share_png", first)
+            self.assertNotIn("share_pdf", first)
+            for key in ("workbook", "ledger"):
                 self.assertTrue(Path(first[key]).is_file(), key)
                 self.assertEqual(Path(first[key]).read_bytes(), Path(second[key]).read_bytes())
-            self.assertTrue(Path(first["share_pdf"]).read_bytes().startswith(b"%PDF"))
-        self.assertEqual(png_bytes(load_month(run_month.DEMO_FIXTURE))[:8], b"\x89PNG\r\n\x1a\n")
 
     def test_workbook_follows_the_v3_contract(self):
         import openpyxl
@@ -70,7 +71,6 @@ class DemoMonthTests(unittest.TestCase):
         self.assertTrue(book["明细"].data_validations.dataValidation)
         self.assertEqual(len(book["总览"]._charts), 2)
         self.assertTrue(workbook_bytes(view) == workbook_bytes(view))
-        self.assertTrue(pdf_bytes(view) == pdf_bytes(view))
         book.close()
 
     def test_detail_sheet_fits_landscape_a4_width_with_local_print_titles(self):
@@ -153,7 +153,6 @@ class DemoMonthTests(unittest.TestCase):
                 self.assertTrue(any("D5:D264" in sq for sq in dvs))
             finally:
                 book.close()
-        self.assertEqual(png_bytes(view)[:8], b"\x89PNG\r\n\x1a\n")
 
 
 class RoundTripTests(unittest.TestCase):
@@ -391,8 +390,8 @@ class QuestionAndBootstrapTests(unittest.TestCase):
             self.assertTrue((out / ".内部" / "候选账.beancount").is_file())
             self.assertTrue((out / ".内部" / "机器报告" / "2026-11.json").is_file())
             self.assertIn("月报.xlsx", top_names)
-            self.assertIn("分享.png", top_names)
-            self.assertIn("分享.pdf", top_names)
+            self.assertNotIn("分享.png", top_names)
+            self.assertNotIn("分享.pdf", top_names)
 
 
 if __name__ == "__main__":

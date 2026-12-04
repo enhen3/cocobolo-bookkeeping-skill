@@ -19,7 +19,6 @@
     "distribution.json",
     "docs/images/cumulative.jpg",
     "docs/images/overview.jpg",
-    "docs/images/share.jpg",
     "examples/README.md",
     "examples/config.json",
     "examples/demo_2026_11.json",
@@ -118,7 +117,6 @@
     "scripts/coverage_gate.py",
     "scripts/demo.py",
     "scripts/duplicates.py",
-    "scripts/export_share.py",
     "scripts/export_workbook.py",
     "scripts/first_run.py",
     "scripts/history.py",
@@ -159,11 +157,6 @@
     },
     "docs/images/overview.jpg": {
       "sha256": "826cb63aa3874bdf2ac11ad0f3b2d1c2d746f2528ef85e7be9a620ee7d7840e2",
-      "format": "JPEG",
-      "synthetic": true
-    },
-    "docs/images/share.jpg": {
-      "sha256": "6b180e9c86df04f9f907828ff30ad6f8f9d75e372fa68adc69274f033aa059df",
       "format": "JPEG",
       "synthetic": true
     },

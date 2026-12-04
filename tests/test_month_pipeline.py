@@ -156,10 +156,12 @@ class MonthPipelineTests(unittest.TestCase):
 
             batch_dir = Path(res2["batch_dir"])
             self.assertEqual(batch_dir.name, "batch-001")
-            for filename in ("月报.xlsx", "分享.png", "分享.pdf", "核对说明.txt", "月度数据.json"):
+            for filename in ("月报.xlsx", "核对说明.txt", "月度数据.json"):
                 self.assertTrue((batch_dir / filename).is_file(), filename)
-            self.assertTrue((batch_dir / "分享.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
-            self.assertTrue((batch_dir / "分享.pdf").read_bytes().startswith(b"%PDF"))
+            for filename in ("分享.png", "分享.pdf"):
+                self.assertFalse((batch_dir / filename).exists(), filename)
+            self.assertEqual(res2["close_status"], "complete")
+            self.assertEqual(res2["status_text"], "交来的账单都已确认完。")
 
             # Running a second time creates batch-002 without overwriting batch-001
             code3, res3, _err3 = _run_cli(
@@ -805,6 +807,37 @@ class MerchantMemoryTests(unittest.TestCase):
         self.assertIn("大约 10 分钟，主要是你导出账单的时间", skill_text)
         body_lines = skill_text.split("---", 2)[2].splitlines()
         self.assertLessEqual(len(body_lines), 200)
+
+
+class AnswerWordingTests(unittest.TestCase):
+    def test_category_with_memory_phrase_is_accepted(self):
+        import pipeline
+        cases = {
+            "人情礼物，只这一笔": "人情礼物",
+            "人情礼物 只这一笔": "人情礼物",
+            "餐饮（这家每次不一样）": "餐饮",
+            "建议：交通": "交通",
+            "改成购物，以后也这样": "购物",
+            "工资收入": "工资收入",
+        }
+        for text, expected in cases.items():
+            self.assertEqual(pipeline._resolve_category({"answer": text}), expected, text)
+        self.assertIsNone(pipeline._resolve_category({"answer": "餐饮还是购物"}))
+        self.assertIsNone(pipeline._resolve_category({"answer": "不知道"}))
+        self.assertTrue(pipeline._should_remember({"answer": "餐饮"}))
+        self.assertFalse(pipeline._should_remember({"answer": "人情礼物，只这一笔"}))
+        self.assertTrue(pipeline._is_pending_answer("先待确认"))
+        self.assertTrue(pipeline._is_pending_answer("待确认，只这一笔"))
+
+    def test_household_status_wording(self):
+        self.assertEqual(run_month.household_status(0, []), ("complete", "交来的账单都已确认完。"))
+        status, text = run_month.household_status(2, [])
+        self.assertEqual(status, "provisional")
+        self.assertIn("2 笔待确认", text)
+        status, text = run_month.household_status(0, ["爱人的微信支付"])
+        self.assertEqual(status, "partial")
+        self.assertIn("爱人的微信支付", text)
+        self.assertNotIn("证据", text)
 
 
 if __name__ == "__main__":

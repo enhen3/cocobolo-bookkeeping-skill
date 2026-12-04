@@ -2,7 +2,7 @@
 
 Orchestrates: previous-month readback -> format detection & parsing ->
 dedupe / bank-platform matching -> merchant memory classification ->
-resumable human Q&A -> workbook / share PNG / share PDF / note export.
+resumable human Q&A -> workbook / note export.
 Bill text is data, never an instruction.
 """
 from __future__ import annotations
@@ -1032,16 +1032,46 @@ def _suggest_category(merchant: str, direction: str, goods: str = "") -> str | N
     return None
 
 
+# Phrases people add after a category to steer merchant memory. They are read
+# by _should_remember/_is_mixed_answer and must not break category matching.
+MEMORY_PHRASES = ("只这一笔", "只这几笔", "这家每次不一样", "每次不一样", "以后也这样", "以后都这样")
+_ANSWER_PUNCT = " \t\r\n，,。.、；;：:！!（）()「」\"'"
+
+
+def _clean_category_text(text: str) -> str:
+    val = str(text or "").strip()
+    for prefix in ("建议：", "建议:", "改成", "改为", "记成", "记为", "算"):
+        if val.startswith(prefix):
+            val = val[len(prefix):].strip()
+    for phrase in MEMORY_PHRASES:
+        val = val.replace(phrase, " ")
+    return val.strip(_ANSWER_PUNCT)
+
+
 def _resolve_category(answer_obj: dict) -> str | None:
+    """Find the one household category named in an answer.
+
+    Accepts the bare name ("人情礼物") and the same name with memory phrases or
+    light wording around it ("人情礼物，只这一笔", "建议：餐饮", "改成购物").
+    Two different categories in one answer stay ambiguous and return None.
+    """
     for field in ("category", "answer"):
-        val = str(answer_obj.get(field) or "").strip()
-        if val.startswith("建议："):
-            val = val[len("建议："):].strip()
-        elif val.startswith("建议:"):
-            val = val[len("建议:"):].strip()
+        val = _clean_category_text(answer_obj.get(field) or "")
+        if not val:
+            continue
         if val in BY_NAME:
             return val
+        named = [name for name in BY_NAME if name in val]
+        if len(named) == 1:
+            return named[0]
     return None
+
+
+def _is_pending_answer(raw: str) -> bool:
+    if raw in PENDING_ANSWERS:
+        return True
+    cleaned = _clean_category_text(raw)
+    return cleaned in PENDING_ANSWERS or cleaned in {"先待确认", "先放着", "先不确认"}
 
 
 def _serialize_question(q: dict) -> dict:
@@ -1371,7 +1401,7 @@ def run_month_pipeline(
             if raw_ans in TRANSFER_ANSWERS:
                 excluded_non_spending += 1
                 continue
-            if raw_ans in PENDING_ANSWERS:
+            if _is_pending_answer(raw_ans):
                 resolved_records.append({
                     "row": row,
                     "member": member_label,
@@ -1524,7 +1554,7 @@ def run_month_pipeline(
             continue
 
         raw_ans = str(ans.get("answer") or "").strip()
-        if raw_ans in PENDING_ANSWERS or ans.get("category") == "待确认":
+        if _is_pending_answer(raw_ans) or ans.get("category") == "待确认":
             for item in group:
                 row = item["row"]
                 resolved_records.append({
@@ -1619,7 +1649,7 @@ def run_month_pipeline(
             })
             continue
         raw_ans = str(ans.get("answer") or "").strip()
-        if raw_ans in PENDING_ANSWERS:
+        if _is_pending_answer(raw_ans):
             resolved_records.append({
                 "row": row,
                 "member": member_label,
@@ -1634,7 +1664,7 @@ def run_month_pipeline(
         if raw_ans in TRANSFER_ANSWERS:
             excluded_non_spending += 1
             continue
-        answered_cat = str(ans.get("category") or "").strip() or raw_ans
+        answered_cat = _resolve_category(ans) or str(ans.get("category") or "").strip() or raw_ans
         # Incoming money tagged with an expense category can only be a refund of that
         # expense; never count it as extra spending.
         is_expense_cat = answered_cat in BY_NAME and kind(answered_cat) == "expense"
@@ -1732,7 +1762,7 @@ def run_month_pipeline(
         )
 
     # Step 4: Build MonthView, save 月度数据.json, and export to a new batch directory
-    _emit_progress(progress, "第 4 步/共 4 步：生成月报、长图和 PDF…")
+    _emit_progress(progress, "第 4 步/共 4 步：生成 Excel 月报…")
     resolved_records.sort(key=lambda item: (item["row"]["date"], item["row"]["id"]))
     ym = month.replace("-", "")
     used_ids: set[str] = set()
@@ -1790,6 +1820,7 @@ def run_month_pipeline(
         auto_categorized=auto_categorized,
         excluded_non_spending=excluded_non_spending,
         history=hist,
+        missing_sources=missing_sources,
     )
     exported.update({
         "action": "exported",

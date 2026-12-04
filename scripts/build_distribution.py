@@ -38,7 +38,6 @@ RED_EXCLUDED = frozenset({
     ".gitignore",
     "docs/images/cumulative.jpg",
     "docs/images/overview.jpg",
-    "docs/images/share.jpg",
     "references/images/fava-income-statement.jpg",
 })
 SKILL_INSTALL_EXCLUDED = frozenset({

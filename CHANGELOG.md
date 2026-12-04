@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- 2026-12-04: 每月只输出一份 Excel/WPS 工作簿（外加核对说明）。去掉分享长图和 PDF（`scripts/export_share.py`、`docs/images/share.jpg`），避免在缺中文字体的电脑上出现方块字；Pillow 仍作为读取银行 PDF 的依赖保留。
+- 2026-12-04: 回答分类时附带「只这一笔」「这家每次不一样」「以后也这样」或「建议：」「改成」等字样不再报「不在家庭分类列表里」，`scripts/pipeline.py` 会自己取出分类名；同时提到两个分类仍视为不明确。「先待确认」也按待确认处理。
+- 2026-12-04: 家庭月报的 `close_status` 改为按本次实际能知道的情况给出（`complete` / `provisional` / `partial`），并新增白话 `status_text`（如「交来的账单都已确认完。」）。全部确认后不再显示「来源证据不足」；严格的逐来源覆盖校验仍保留在内部机器报告里。
+
 ## 1.0.0-preview.20261203 (share-ready polish)
 
 - 2026-12-02: 新增 `constraints.txt` 锁定全部 16 个依赖版本（与 `references/dependency-license-snapshot.json` 完全一致），`scripts/bootstrap.py` 安装时自动传入 `-c constraints.txt` 并将约束文件纳入缓存摘要，CI 同步使用 `-c constraints.txt`，确保分享给他人后安装结果长期可复现。
