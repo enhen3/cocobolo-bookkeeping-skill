@@ -32,6 +32,7 @@ from questions import (
     grouped_purpose_question,
     purpose_question,
     refund_question,
+    open_batch_question,
     suggested_batch_question,
 )
 from roundtrip import read_detail_edits
@@ -1009,24 +1010,42 @@ def _save_pending_state(month_dir: Path, state: dict, questions: list[dict]) -> 
     return state_path, template_path
 
 
+# Conservative keyword hints. They only pre-fill a suggestion that a person
+# confirms in one numbered list; nothing here is ever applied on its own.
+# Order matters: the first category whose keyword appears wins, so the more
+# specific words come first (e.g. 「药店日用」 is 日用). Words that fit several
+# categories (书店, 商店) are left out on purpose.
 SUGGESTED_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("交通", ("地铁", "公交", "打车", "网约车", "加油", "充电站")),
-    ("餐饮", ("食堂", "餐厅", "咖啡", "外卖", "早餐")),
-    ("日用", ("超市", "便利店")),
-    ("通讯", ("话费", "宽带")),
-    ("医疗", ("医院", "药房")),
-    ("居住", ("房租", "物业", "水电", "燃气")),
+    ("居住", ("房租", "房东", "物业", "水电", "电费", "水费", "燃气", "暖气", "租金")),
+    ("通讯", ("话费", "宽带", "通讯", "移动", "联通", "电信", "流量")),
+    ("交通", ("地铁", "公交", "打车", "网约车", "出租车", "加油", "充电站", "停车", "高铁", "火车票", "机票", "滴滴", "ETC", "单车")),
+    ("日用", ("超市", "便利店", "日用", "日杂", "百货", "杂货", "洗护", "纸巾")),
+    ("医疗", ("医院", "药房", "药店", "诊所", "门诊", "牙科", "体检", "卫生院")),
+    ("人情礼物", ("花店", "鲜花", "礼品", "礼物", "红包", "随礼", "份子")),
+    ("教育", ("网课", "课程", "培训", "学费", "教育", "辅导", "文具")),
+    ("娱乐", ("电影", "影院", "影城", "KTV", "游戏", "运动", "健身", "球馆", "游泳", "演出", "门票", "景区", "会员")),
+    ("餐饮", (
+        "食堂", "餐厅", "饭店", "餐馆", "咖啡", "外卖", "早餐", "午餐", "晚餐", "夜宵", "面馆", "火锅",
+        "烧烤", "小吃", "奶茶", "茶饮", "面包", "蛋糕", "烘焙", "菜市场", "生鲜", "水果",
+    )),
+    ("购物", ("服装", "服饰", "鞋", "商城", "电器", "数码", "家居", "淘宝", "京东", "拼多多", "旗舰店")),
+)
+
+# Income hints read the statement memo (e.g. 「11 月工资」), not the payer name.
+INCOME_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("工资收入", ("工资", "薪资", "薪金", "代发工资")),
+    ("其他收入", ("稿酬", "稿费", "劳务", "兼职", "利息", "分红", "报销")),
 )
 
 
 def _suggest_category(merchant: str, direction: str, goods: str = "") -> str | None:
     """Return a conservative suggested category for display only (never auto-applied)."""
-    if direction != "expense":
-        return None
-    for text in (merchant, goods):
+    table = SUGGESTED_KEYWORDS if direction == "expense" else INCOME_KEYWORDS if direction == "income" else ()
+    texts = (merchant, goods) if direction == "expense" else (goods, merchant)
+    for text in texts:
         if not text:
             continue
-        for category, keywords in SUGGESTED_KEYWORDS:
+        for category, keywords in table:
             if any(kw in text for kw in keywords):
                 return category
     return None
@@ -1105,6 +1124,7 @@ def _build_suggested_batch(open_questions: list[dict]) -> dict | None:
             "count": int(q.get("count") or 1),
             "date": q.get("date") or "",
             "source": q.get("source") or "账单",
+            "direction": q.get("direction") or "expense",
             "suggested": q["suggested"],
         })
     return {
@@ -1115,6 +1135,86 @@ def _build_suggested_batch(open_questions: list[dict]) -> dict | None:
         "text": suggested_batch_question(items),
         "options": ["都对", "逐笔确认"],
     }
+
+
+BATCH_OPEN_ID = "batch-open"
+
+
+def _build_open_batch(open_questions: list[dict]) -> dict | None:
+    """Put >=2 purpose questions without a suggestion into one numbered list.
+
+    Rule conflicts stay separate: they need the person to look at old rules.
+    """
+    open_qs = [
+        q for q in open_questions
+        if q.get("kind") == "purpose" and not q.get("suggested") and q.get("reason") != "conflict"
+    ]
+    if len(open_qs) < 2:
+        return None
+    items = []
+    for idx, q in enumerate(open_qs, 1):
+        items.append({
+            "index": idx,
+            "id": q["id"],
+            "merchant": q.get("merchant") or "",
+            "amount": q.get("amount") or "0.00",
+            "count": int(q.get("count") or 1),
+            "date": q.get("date") or "",
+            "source": q.get("source") or "账单",
+            "direction": q.get("direction") or "expense",
+        })
+    return {
+        "id": BATCH_OPEN_ID,
+        "kind": "open_batch",
+        "count": len(items),
+        "items": items,
+        "text": open_batch_question(items),
+    }
+
+
+_NUMBERED_ANSWER = re.compile(
+    r"(?:第\s*)?(\d{1,3})\s*(?:条|笔|号)?\s*[.．:：、)）]?\s*"
+    r"(.+?)"
+    r"(?=[、；;,，\s]+(?:第\s*)?\d{1,3}\s*(?:条|笔|号)?\s*[.．:：、)）]?\s*\D|$)",
+    re.S,
+)
+
+
+def _parse_numbered_answers(text: str) -> dict[str, str]:
+    """Read 「1 通讯、2 餐饮、4 先待确认」 into {"1": "通讯", ...}."""
+    found: dict[str, str] = {}
+    for number, answer in _NUMBERED_ANSWER.findall(str(text or "")):
+        cleaned = answer.strip(" \t\r\n、；;,，。")
+        if cleaned:
+            found[str(int(number))] = cleaned
+    return found
+
+
+def _expand_open_batch(answers: dict[str, dict], saved_state: dict) -> dict[str, dict]:
+    batch_ans = answers.get(BATCH_OPEN_ID)
+    saved_batch = saved_state.get("open_batch")
+    if not batch_ans or not isinstance(saved_batch, dict):
+        return answers
+    picked: dict = {}
+    raw_items = batch_ans.get("items") or batch_ans.get("overrides")
+    if isinstance(raw_items, dict):
+        picked.update({str(k): v for k, v in raw_items.items()})
+    if batch_ans.get("answer"):
+        for key, val in _parse_numbered_answers(batch_ans["answer"]).items():
+            picked.setdefault(key, val)
+    expanded = dict(answers)
+    for item in saved_batch.get("items") or []:
+        qid = item.get("id")
+        if not qid or qid in expanded:
+            continue
+        choice = picked.get(str(item.get("index"))) or picked.get(qid)
+        if isinstance(choice, dict):
+            entry = dict(choice)
+            entry["id"] = qid
+            expanded[qid] = entry
+        elif isinstance(choice, str) and choice.strip():
+            expanded[qid] = {"id": qid, "answer": choice.strip()}
+    return expanded
 
 
 def _expand_batch_answers(answers: dict[str, dict], saved_state: dict) -> dict[str, dict]:
@@ -1219,6 +1319,7 @@ def run_month_pipeline(
             merged_answers = dict(saved_state.get("applied_answers") or {})
             merged_answers.update(answers)
             answers = _expand_batch_answers(merged_answers, saved_state)
+            answers = _expand_open_batch(answers, saved_state)
             for q in saved_state.get("questions", []):
                 if q.get("kind") == "owner" and q["id"] in answers:
                     chosen = str(answers[q["id"]].get("answer") or "").strip()
@@ -1545,6 +1646,7 @@ def run_month_pipeline(
                 "amount": total_amt,
                 "date": first["row"]["date"],
                 "source": source_text,
+                "direction": direction,
             }
             if len(group) > 1:
                 q_obj["count"] = len(group)
@@ -1704,6 +1806,7 @@ def run_month_pipeline(
     if open_questions:
         _emit_progress(progress, f"第 3 步/共 4 步：还有 {len(open_questions)} 笔需要你确认。")
         suggested_batch = _build_suggested_batch(open_questions)
+        open_batch = _build_open_batch(open_questions)
         state = {
             "schema_version": 1,
             "month": month,
@@ -1714,6 +1817,8 @@ def run_month_pipeline(
         }
         if suggested_batch is not None:
             state["suggested_batch"] = suggested_batch
+        if open_batch is not None:
+            state["open_batch"] = open_batch
         _state_path, template_path = _save_pending_state(month_dir, state, open_questions)
         payload = {
             "ok": True,
@@ -1732,6 +1837,8 @@ def run_month_pipeline(
         }
         if suggested_batch is not None:
             payload["suggested_batch"] = suggested_batch
+        if open_batch is not None:
+            payload["open_batch"] = open_batch
         return payload
 
     # Commit queued merchant memory updates now that all answers are complete and valid

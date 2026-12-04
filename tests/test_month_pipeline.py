@@ -840,5 +840,66 @@ class AnswerWordingTests(unittest.TestCase):
         self.assertNotIn("证据", text)
 
 
+class FirstRoundBatchTests(unittest.TestCase):
+    def test_demo_month_first_round_is_two_lists_and_one_refund(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-first-round-") as tmp:
+            root = Path(tmp)
+            view = load_month(run_month.DEMO_FIXTURE)
+            src = root / "sources"
+            run_month.materialize_sources(view, src)
+            inputs = sorted(src.iterdir())
+            members = []
+            for path in inputs:
+                members += ["--member", ("我=" if path.name.startswith("wo-") else "爱人=") + str(path)]
+            base = ["month", "--data-dir", str(root / "data"), "--month", "2026-11",
+                    "--inputs", *[str(p) for p in inputs], *members]
+            code, res, _ = _run_cli(*base)
+            self.assertEqual(code, 0)
+            self.assertEqual(res["action"], "needs_answers")
+            suggested = res["suggested_batch"]
+            opened = res["open_batch"]
+            refunds = [q for q in res["questions"] if q["kind"] == "refund"]
+            self.assertEqual(suggested["count"], 26)
+            self.assertEqual(opened["count"], 6)
+            self.assertEqual(len(refunds), 1)
+            self.assertEqual(suggested["count"] + opened["count"] + len(refunds), len(res["questions"]))
+            self.assertIn("招商银行（未写商户） 320.00 元", opened["text"])
+            self.assertNotIn("320.00", suggested["text"])
+
+            answers = root / "answers.json"
+            answers.write_text(json.dumps([
+                {"id": "batch-suggested", "answer": "都对", "overrides": {"24": "娱乐"}},
+                {"id": "batch-open", "answer": "1 通讯、2 餐饮、3 交通、4 先待确认、5 人情礼物、6 餐饮"},
+                {"id": refunds[0]["id"], "answer": "是退款"},
+            ], ensure_ascii=False), encoding="utf-8")
+            code, res2, _ = _run_cli(*base, "--answers", str(answers))
+            self.assertEqual(code, 0)
+            self.assertEqual(res2["action"], "exported")
+            self.assertEqual((res2["income"], res2["net_expenses"], res2["surplus"]), ("14500.00", "7798.90", "6701.10"))
+            self.assertEqual(res2["pending_count"], 1)
+            self.assertEqual(res2["close_status"], "provisional")
+
+    def test_numbered_answer_parsing(self):
+        import pipeline
+        self.assertEqual(
+            pipeline._parse_numbered_answers("1 通讯、2 餐饮、4 先待确认、5 人情礼物，只这一笔"),
+            {"1": "通讯", "2": "餐饮", "4": "先待确认", "5": "人情礼物，只这一笔"},
+        )
+        self.assertEqual(pipeline._parse_numbered_answers("第1条通讯；第2条 餐饮"), {"1": "通讯", "2": "餐饮"})
+
+    def test_keyword_suggestions_cover_common_household_merchants(self):
+        import pipeline
+        expected = {
+            "示例面馆": "餐饮", "示例火锅店": "餐饮", "示例社区诊所": "医疗", "示例药店日用": "日用",
+            "示例花店": "人情礼物", "示例网课": "教育", "示例电影院": "娱乐", "示例网上商城": "购物",
+        }
+        for merchant, category in expected.items():
+            self.assertEqual(pipeline._suggest_category(merchant, "expense"), category, merchant)
+        self.assertEqual(pipeline._suggest_category("示例科技有限公司", "income", "11 月工资"), "工资收入")
+        self.assertEqual(pipeline._suggest_category("示例设计工作室", "income", "稿酬"), "其他收入")
+        self.assertIsNone(pipeline._suggest_category("示例公司", "income", ""))
+        self.assertIsNone(pipeline._suggest_category("某某商店", "expense"))
+
+
 if __name__ == "__main__":
     unittest.main()
