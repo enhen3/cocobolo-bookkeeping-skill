@@ -879,6 +879,27 @@ class FirstRoundBatchTests(unittest.TestCase):
             self.assertEqual(res2["pending_count"], 1)
             self.assertEqual(res2["close_status"], "provisional")
 
+            # Coming back later: only the pending 320 is asked, the refund is not asked again.
+            code, res3, _ = _run_cli(*base)
+            self.assertEqual(res3["action"], "needs_answers")
+            self.assertEqual([q["kind"] for q in res3["questions"]], ["purpose"])
+            self.assertIn("320.00", res3["questions"][0]["text"])
+            self.assertNotIn("open_batch", res3)
+
+            # An answer from the previous round's list is rejected, not silently dropped.
+            stale = root / "stale.json"
+            stale.write_text(json.dumps([{"id": "batch-open", "answer": "4 人情礼物，只这一笔"}], ensure_ascii=False), encoding="utf-8")
+            code, res4, _ = _run_cli(*base, "--answers", str(stale))
+            self.assertNotEqual(code, 0)
+            self.assertIn("对不上这一轮", res4["error"])
+
+            later = root / "later.json"
+            later.write_text(json.dumps([{"id": res3["questions"][0]["id"], "answer": "人情礼物，只这一笔"}], ensure_ascii=False), encoding="utf-8")
+            code, res5, _ = _run_cli(*base, "--answers", str(later))
+            self.assertEqual(res5["action"], "exported")
+            self.assertEqual((res5["net_expenses"], res5["surplus"], res5["pending_count"]), ("8118.90", "6381.10", 0))
+            self.assertEqual(res5["close_status"], "complete")
+
     def test_numbered_answer_parsing(self):
         import pipeline
         self.assertEqual(

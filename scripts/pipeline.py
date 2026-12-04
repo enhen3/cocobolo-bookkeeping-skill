@@ -120,6 +120,67 @@ def _prev_month(month: str) -> str:
     return f"{year:04d}-{num - 1:02d}"
 
 
+BATCH_ANSWER_IDS = ("batch-suggested", "batch-open")
+
+
+def _month_round(month_dir: Path) -> int:
+    """Next round number across saved states and finished-answer records."""
+    highest = 0
+    if month_dir.is_dir():
+        for child in month_dir.iterdir():
+            if child.is_file() and re.fullmatch(r"(?:state|applied)-\d+\.json", child.name):
+                try:
+                    highest = max(highest, int(json.loads(child.read_text(encoding="utf-8")).get("round") or 0))
+                except Exception:
+                    continue
+    return highest + 1
+
+
+def _stored_finished_answers(month_dir: Path) -> tuple[dict[str, dict], int]:
+    merged: dict[str, dict] = {}
+    last_round = 0
+    if not month_dir.is_dir():
+        return merged, last_round
+    records = []
+    for child in month_dir.iterdir():
+        matched = re.fullmatch(r"applied-(\d+)\.json", child.name)
+        if matched and child.is_file():
+            try:
+                records.append((int(matched.group(1)), json.loads(child.read_text(encoding="utf-8"))))
+            except Exception:
+                continue
+    for _seq, record in sorted(records, key=lambda item: item[0]):
+        if isinstance(record, dict):
+            merged.update(record.get("applied_answers") or {})
+            last_round = max(last_round, int(record.get("round") or 0))
+    return merged, last_round
+
+
+def _finished_answers_to_keep(answers: dict[str, dict]) -> dict[str, dict]:
+    kept = {}
+    for qid, entry in answers.items():
+        if qid in BATCH_ANSWER_IDS or not isinstance(entry, dict):
+            continue
+        if _is_pending_answer(str(entry.get("answer") or "").strip()) or entry.get("category") == "待确认":
+            continue
+        kept[qid] = entry
+    return kept
+
+
+def _reject_unknown_answers(answers: dict[str, dict], open_state: dict) -> None:
+    known = {q.get("id") for q in open_state.get("questions") or []}
+    for key in ("suggested_batch", "open_batch"):
+        batch = open_state.get(key)
+        if isinstance(batch, dict) and batch.get("id"):
+            known.add(batch["id"])
+    unknown = [qid for qid in answers if qid not in known]
+    if unknown:
+        raise PipelineError(
+            "有几条回答对不上这一轮的问题：" + "、".join(unknown[:6]) + "。",
+            "请按这一轮列出的问题和编号重新回答（上一轮的清单编号这一轮已经不用了）。",
+        )
+
+
 def _next_numbered_path(directory: Path, prefix: str, suffix: str = "") -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     pattern = re.compile(rf"^{re.escape(prefix)}(\d{{3}}){re.escape(suffix)}$")
@@ -1308,19 +1369,35 @@ def run_month_pipeline(
     pw_map = _parse_password_flags(password_flags or [])
     answers = _load_answers_file(answers_path)
 
-    # Merge any prior answers stored in the latest state for this month if resuming
+    # Merge earlier answers for this month:
+    #  - answers kept from finished (exported) runs, minus 「先待确认」 ones, so a
+    #    later visit only asks what is still open;
+    #  - the latest unfinished round, if it is newer than the last export, in full.
     month_dir = data_dir / "runs" / month
     latest_state_path = _latest_state_file(month_dir)
     saved_owner_assignments: dict[str, str] = {}
-    if latest_state_path and answers:
+    stored_answers, last_export_round = _stored_finished_answers(month_dir)
+    open_state: dict | None = None
+    if latest_state_path:
         try:
-            saved_state = json.loads(latest_state_path.read_text(encoding="utf-8"))
-            saved_owner_assignments = dict(saved_state.get("owner_assignments") or {})
-            merged_answers = dict(saved_state.get("applied_answers") or {})
-            merged_answers.update(answers)
-            answers = _expand_batch_answers(merged_answers, saved_state)
-            answers = _expand_open_batch(answers, saved_state)
-            for q in saved_state.get("questions", []):
+            candidate = json.loads(latest_state_path.read_text(encoding="utf-8"))
+        except Exception:
+            candidate = None
+        if isinstance(candidate, dict) and int(candidate.get("round") or 0) >= last_export_round:
+            open_state = candidate
+    if answers and open_state is not None:
+        _reject_unknown_answers(answers, open_state)
+    merged_answers = dict(stored_answers)
+    if open_state is not None:
+        merged_answers.update(open_state.get("applied_answers") or {})
+    merged_answers.update(answers)
+    answers = merged_answers
+    if open_state is not None:
+        try:
+            saved_owner_assignments = dict(open_state.get("owner_assignments") or {})
+            answers = _expand_batch_answers(answers, open_state)
+            answers = _expand_open_batch(answers, open_state)
+            for q in open_state.get("questions", []):
                 if q.get("kind") == "owner" and q["id"] in answers:
                     chosen = str(answers[q["id"]].get("answer") or "").strip()
                     if chosen:
@@ -1379,6 +1456,7 @@ def run_month_pipeline(
         _emit_progress(progress, f"第 1 步/共 4 步：有 {len(owner_questions)} 份账单需要确认归属成员。")
         state = {
             "schema_version": 1,
+            "round": _month_round(month_dir),
             "month": month,
             "inputs": [str(p.resolve()) for p in inputs],
             "owner_assignments": {str(p.resolve()): m["label"] for p, m in file_member_pairs},
@@ -1809,6 +1887,7 @@ def run_month_pipeline(
         open_batch = _build_open_batch(open_questions)
         state = {
             "schema_version": 1,
+            "round": _month_round(month_dir),
             "month": month,
             "inputs": [str(p.resolve()) for p in inputs],
             "owner_assignments": {str(p.resolve()): m["label"] for p, m in file_member_pairs},
@@ -1909,6 +1988,16 @@ def run_month_pipeline(
 
     batch_dir = _next_numbered_path(month_dir, "batch-")
     batch_dir.mkdir(parents=True, exist_ok=True)
+    immutable_write(
+        _next_numbered_path(month_dir, "applied-", ".json"),
+        canonical({
+            "schema_version": 1,
+            "round": _month_round(month_dir),
+            "month": month,
+            "batch": batch_dir.name,
+            "applied_answers": _finished_answers_to_keep(answers),
+        }),
+    )
     month_data_path = immutable_write(batch_dir / "月度数据.json", canonical(month_payload))
     view = load_month(month_data_path)
 
