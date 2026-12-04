@@ -790,6 +790,27 @@ class MerchantMemoryTests(unittest.TestCase):
             self.assertEqual(memory.lookup(data_dir, "示例地铁", "expense")["status"], "none")
             self.assertEqual(memory.lookup(data_dir, "示例超市", "expense")["category"], "购物")
 
+    def test_purpose_question_wording_follows_direction_and_bank_serial(self):
+        from questions import grouped_purpose_question
+
+        income = purpose_question(date="2026-11-05", merchant="示例科技有限公司", amount="12000.00",
+                                  source="工商银行", include_footer=False, direction="income")
+        self.assertIn("从「示例科技有限公司」收到 12,000.00 元", income)
+        self.assertIn("这是什么收入？", income)
+        self.assertNotIn("付给", income)
+        self.assertNotIn("开支", income)
+
+        serial = purpose_question(date="2026-11-12", merchant="202611-12-320", amount="320.00",
+                                  source="招商银行", include_footer=False)
+        self.assertIn("付给「银行流水（未写商户）」320.00 元", serial)
+        self.assertIn("只有一串流水号", serial)
+        self.assertNotIn("商户名", serial)
+
+        grouped = grouped_purpose_question(merchant="示例面馆", count=2, total_amount="79.00",
+                                           items=[("2026-11-06", "38.00"), ("2026-11-27", "41.00")],
+                                           sources=["微信支付"], include_footer=False)
+        self.assertIn("这些都是什么开支？", grouped)
+
     def test_questions_default_remember_wording_and_skill_welcome_contract(self):
         prompt = purpose_question(date="2026-12-01", merchant="示例小店", amount="12.00", source="支付宝")
         self.assertIn("我会记住这家店以后按这个分类", prompt)

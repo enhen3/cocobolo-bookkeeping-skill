@@ -1,12 +1,12 @@
 # 本地图形账本与真人录制
 
-本版默认展示层是 **Fava 1.30.16**（MIT），通过正常 PyPI 依赖安装；不复制第三方实现、不要求飞书账户。它读取本 Skill 已验证的 Beancount 候选的独立月份快照。默认直接打开原生 Fava 损益表，保留原生日记账和来源元数据；状态口径页只作为侧栏辅助链接。这里只读展示，不批准用途、不改账、不发布生产。
+本文是 0.3.0 时期的可选高级查看器说明。1.0 起家庭主输出是 Excel/WPS 工作簿，**Fava 1.30.16**（MIT）改为可选，不在默认安装和默认环境检查里；需要时另装 `requirements-fava.txt`。不复制第三方实现、不要求飞书账户。它读取本 Skill 已验证的 Beancount 候选的独立月份快照。默认直接打开原生 Fava 损益表，保留原生日记账和来源元数据；状态口径页只作为侧栏辅助链接。这里只读展示，不批准用途、不改账、不发布生产。
 
 曾有私人环境使用 Fava + fava-dashboards + fava-theming。当前包接入可独立安装的上游 Fava 核心，没有迁移私人四页看板、投资持仓、主题或飞书集成。不能把独立系统的功能声称为本包已交付。
 
 ## 安装与启动
 
-沿 README 创建 Python 3.11/3.12 venv，并安装 requirements.txt；现在含固定 Fava 1.30.16。首次下载需要网络；正常查看只访问本机。运行环境必须允许本地 Python 服务绑定端口；仅有聊天或云端沙箱的宿主不一定能在用户电脑浏览器提供 localhost。RED Skill 的文件过滤通过也不证明平台允许启动服务。
+沿 README 创建 Python 3.11/3.12 venv，并同时安装 `requirements.txt` 与 `requirements-fava.txt`（固定 Fava 1.30.16），例如 `pip install --only-binary=:all: -r requirements.txt -r requirements-fava.txt`。首次下载需要网络；正常查看只访问本机。运行环境必须允许本地 Python 服务绑定端口；仅有聊天或云端沙箱的宿主不一定能在用户电脑浏览器提供 localhost。RED Skill 的文件过滤通过也不证明平台允许启动服务。
 
 下面变量都必须改成自己的绝对路径，每次新 shell/工具调用重新设置。SOURCE_LEDGER、CONFIG 是用户明确指定的本地候选和配置。真实数据不得放入 Git 工作树；源文件不改写。
 
