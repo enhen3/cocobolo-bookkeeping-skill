@@ -23,7 +23,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import history
 import insights
 import run_month
-from export_share import pdf_bytes, png_bytes
 from export_workbook import workbook_bytes
 from month_view import D, MonthView, Txn, load_month
 from roundtrip import read_detail_edits
@@ -516,8 +515,6 @@ class InsightsTests(unittest.TestCase):
                 self.assertEqual(wb["总览"]["B19"].value.strip(), insights.EMPTY_INSIGHTS_TEXT)
             finally:
                 wb.close()
-        self.assertTrue(png_bytes(empty_view).startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertTrue(pdf_bytes(empty_view).startswith(b"%PDF"))
 
         # Demo month has >= 1 insight and single-month 累计 note
         with tempfile.TemporaryDirectory(prefix="ledger-demo-ins-") as tmp:
@@ -615,7 +612,6 @@ class InsightsTests(unittest.TestCase):
             self.assertNotIn("202612-08-279", callout)
         finally:
             wb.close()
-        self.assertTrue(png_bytes(view).startswith(bytes((0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10))))
 
         # 12 stored months cannot fit on one landscape page: break before the category table
         months = []

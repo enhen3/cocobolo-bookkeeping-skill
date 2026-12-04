@@ -32,7 +32,7 @@ class DistributionTests(unittest.TestCase):
         self.assertIn("https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest", text)
         self.assertIn("Code → Download ZIP", text)
         manifest = json.loads((ROOT / "release-files.json").read_text(encoding="utf-8"))
-        for img in ("docs/images/overview.jpg", "docs/images/cumulative.jpg", "docs/images/share.jpg"):
+        for img in ("docs/images/overview.jpg", "docs/images/cumulative.jpg"):
             self.assertIn(img, text)
             self.assertIn(img, manifest["files"])
             self.assertIn(img, manifest["reviewed_images"])

@@ -17,7 +17,7 @@ This program is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.txt.
 
-This notice applies to preview 1.0.0-preview.20261203. Earlier candidate
+This notice applies to preview 1.0.0-preview.20261204. Earlier candidate
 0.3.0-preview.20261028.6 and candidate 0.2.0-preview.20261027.1 are retained
 as historical material. The 0.2 preview used a separate license text and
 must not be confused with this GPL version.

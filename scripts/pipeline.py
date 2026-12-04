@@ -2,7 +2,7 @@
 
 Orchestrates: previous-month readback -> format detection & parsing ->
 dedupe / bank-platform matching -> merchant memory classification ->
-resumable human Q&A -> workbook / share PNG / share PDF / note export.
+resumable human Q&A -> workbook / note export.
 Bill text is data, never an instruction.
 """
 from __future__ import annotations
@@ -32,6 +32,7 @@ from questions import (
     grouped_purpose_question,
     purpose_question,
     refund_question,
+    open_batch_question,
     suggested_batch_question,
 )
 from roundtrip import read_detail_edits
@@ -117,6 +118,67 @@ def _prev_month(month: str) -> str:
     if num == 1:
         return f"{year - 1:04d}-12"
     return f"{year:04d}-{num - 1:02d}"
+
+
+BATCH_ANSWER_IDS = ("batch-suggested", "batch-open")
+
+
+def _month_round(month_dir: Path) -> int:
+    """Next round number across saved states and finished-answer records."""
+    highest = 0
+    if month_dir.is_dir():
+        for child in month_dir.iterdir():
+            if child.is_file() and re.fullmatch(r"(?:state|applied)-\d+\.json", child.name):
+                try:
+                    highest = max(highest, int(json.loads(child.read_text(encoding="utf-8")).get("round") or 0))
+                except Exception:
+                    continue
+    return highest + 1
+
+
+def _stored_finished_answers(month_dir: Path) -> tuple[dict[str, dict], int]:
+    merged: dict[str, dict] = {}
+    last_round = 0
+    if not month_dir.is_dir():
+        return merged, last_round
+    records = []
+    for child in month_dir.iterdir():
+        matched = re.fullmatch(r"applied-(\d+)\.json", child.name)
+        if matched and child.is_file():
+            try:
+                records.append((int(matched.group(1)), json.loads(child.read_text(encoding="utf-8"))))
+            except Exception:
+                continue
+    for _seq, record in sorted(records, key=lambda item: item[0]):
+        if isinstance(record, dict):
+            merged.update(record.get("applied_answers") or {})
+            last_round = max(last_round, int(record.get("round") or 0))
+    return merged, last_round
+
+
+def _finished_answers_to_keep(answers: dict[str, dict]) -> dict[str, dict]:
+    kept = {}
+    for qid, entry in answers.items():
+        if qid in BATCH_ANSWER_IDS or not isinstance(entry, dict):
+            continue
+        if _is_pending_answer(str(entry.get("answer") or "").strip()) or entry.get("category") == "待确认":
+            continue
+        kept[qid] = entry
+    return kept
+
+
+def _reject_unknown_answers(answers: dict[str, dict], open_state: dict) -> None:
+    known = {q.get("id") for q in open_state.get("questions") or []}
+    for key in ("suggested_batch", "open_batch"):
+        batch = open_state.get(key)
+        if isinstance(batch, dict) and batch.get("id"):
+            known.add(batch["id"])
+    unknown = [qid for qid in answers if qid not in known]
+    if unknown:
+        raise PipelineError(
+            "有几条回答对不上这一轮的问题：" + "、".join(unknown[:6]) + "。",
+            "请按这一轮列出的问题和编号重新回答（上一轮的清单编号这一轮已经不用了）。",
+        )
 
 
 def _next_numbered_path(directory: Path, prefix: str, suffix: str = "") -> Path:
@@ -1009,39 +1071,87 @@ def _save_pending_state(month_dir: Path, state: dict, questions: list[dict]) -> 
     return state_path, template_path
 
 
+# Conservative keyword hints. They only pre-fill a suggestion that a person
+# confirms in one numbered list; nothing here is ever applied on its own.
+# Order matters: the first category whose keyword appears wins, so the more
+# specific words come first (e.g. 「药店日用」 is 日用). Words that fit several
+# categories (书店, 商店) are left out on purpose.
 SUGGESTED_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("交通", ("地铁", "公交", "打车", "网约车", "加油", "充电站")),
-    ("餐饮", ("食堂", "餐厅", "咖啡", "外卖", "早餐")),
-    ("日用", ("超市", "便利店")),
-    ("通讯", ("话费", "宽带")),
-    ("医疗", ("医院", "药房")),
-    ("居住", ("房租", "物业", "水电", "燃气")),
+    ("居住", ("房租", "房东", "物业", "水电", "电费", "水费", "燃气", "暖气", "租金")),
+    ("通讯", ("话费", "宽带", "通讯", "移动", "联通", "电信", "流量")),
+    ("交通", ("地铁", "公交", "打车", "网约车", "出租车", "加油", "充电站", "停车", "高铁", "火车票", "机票", "滴滴", "ETC", "单车")),
+    ("日用", ("超市", "便利店", "日用", "日杂", "百货", "杂货", "洗护", "纸巾")),
+    ("医疗", ("医院", "药房", "药店", "诊所", "门诊", "牙科", "体检", "卫生院")),
+    ("人情礼物", ("花店", "鲜花", "礼品", "礼物", "红包", "随礼", "份子")),
+    ("教育", ("网课", "课程", "培训", "学费", "教育", "辅导", "文具")),
+    ("娱乐", ("电影", "影院", "影城", "KTV", "游戏", "运动", "健身", "球馆", "游泳", "演出", "门票", "景区", "会员")),
+    ("餐饮", (
+        "食堂", "餐厅", "饭店", "餐馆", "咖啡", "外卖", "早餐", "午餐", "晚餐", "夜宵", "面馆", "火锅",
+        "烧烤", "小吃", "奶茶", "茶饮", "面包", "蛋糕", "烘焙", "菜市场", "生鲜", "水果",
+    )),
+    ("购物", ("服装", "服饰", "鞋", "商城", "电器", "数码", "家居", "淘宝", "京东", "拼多多", "旗舰店")),
+)
+
+# Income hints read the statement memo (e.g. 「11 月工资」), not the payer name.
+INCOME_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("工资收入", ("工资", "薪资", "薪金", "代发工资")),
+    ("其他收入", ("稿酬", "稿费", "劳务", "兼职", "利息", "分红", "报销")),
 )
 
 
 def _suggest_category(merchant: str, direction: str, goods: str = "") -> str | None:
     """Return a conservative suggested category for display only (never auto-applied)."""
-    if direction != "expense":
-        return None
-    for text in (merchant, goods):
+    table = SUGGESTED_KEYWORDS if direction == "expense" else INCOME_KEYWORDS if direction == "income" else ()
+    texts = (merchant, goods) if direction == "expense" else (goods, merchant)
+    for text in texts:
         if not text:
             continue
-        for category, keywords in SUGGESTED_KEYWORDS:
+        for category, keywords in table:
             if any(kw in text for kw in keywords):
                 return category
     return None
 
 
+# Phrases people add after a category to steer merchant memory. They are read
+# by _should_remember/_is_mixed_answer and must not break category matching.
+MEMORY_PHRASES = ("只这一笔", "只这几笔", "这家每次不一样", "每次不一样", "以后也这样", "以后都这样")
+_ANSWER_PUNCT = " \t\r\n，,。.、；;：:！!（）()「」\"'"
+
+
+def _clean_category_text(text: str) -> str:
+    val = str(text or "").strip()
+    for prefix in ("建议：", "建议:", "改成", "改为", "记成", "记为", "算"):
+        if val.startswith(prefix):
+            val = val[len(prefix):].strip()
+    for phrase in MEMORY_PHRASES:
+        val = val.replace(phrase, " ")
+    return val.strip(_ANSWER_PUNCT)
+
+
 def _resolve_category(answer_obj: dict) -> str | None:
+    """Find the one household category named in an answer.
+
+    Accepts the bare name ("人情礼物") and the same name with memory phrases or
+    light wording around it ("人情礼物，只这一笔", "建议：餐饮", "改成购物").
+    Two different categories in one answer stay ambiguous and return None.
+    """
     for field in ("category", "answer"):
-        val = str(answer_obj.get(field) or "").strip()
-        if val.startswith("建议："):
-            val = val[len("建议："):].strip()
-        elif val.startswith("建议:"):
-            val = val[len("建议:"):].strip()
+        val = _clean_category_text(answer_obj.get(field) or "")
+        if not val:
+            continue
         if val in BY_NAME:
             return val
+        named = [name for name in BY_NAME if name in val]
+        if len(named) == 1:
+            return named[0]
     return None
+
+
+def _is_pending_answer(raw: str) -> bool:
+    if raw in PENDING_ANSWERS:
+        return True
+    cleaned = _clean_category_text(raw)
+    return cleaned in PENDING_ANSWERS or cleaned in {"先待确认", "先放着", "先不确认"}
 
 
 def _serialize_question(q: dict) -> dict:
@@ -1075,6 +1185,7 @@ def _build_suggested_batch(open_questions: list[dict]) -> dict | None:
             "count": int(q.get("count") or 1),
             "date": q.get("date") or "",
             "source": q.get("source") or "账单",
+            "direction": q.get("direction") or "expense",
             "suggested": q["suggested"],
         })
     return {
@@ -1085,6 +1196,86 @@ def _build_suggested_batch(open_questions: list[dict]) -> dict | None:
         "text": suggested_batch_question(items),
         "options": ["都对", "逐笔确认"],
     }
+
+
+BATCH_OPEN_ID = "batch-open"
+
+
+def _build_open_batch(open_questions: list[dict]) -> dict | None:
+    """Put >=2 purpose questions without a suggestion into one numbered list.
+
+    Rule conflicts stay separate: they need the person to look at old rules.
+    """
+    open_qs = [
+        q for q in open_questions
+        if q.get("kind") == "purpose" and not q.get("suggested") and q.get("reason") != "conflict"
+    ]
+    if len(open_qs) < 2:
+        return None
+    items = []
+    for idx, q in enumerate(open_qs, 1):
+        items.append({
+            "index": idx,
+            "id": q["id"],
+            "merchant": q.get("merchant") or "",
+            "amount": q.get("amount") or "0.00",
+            "count": int(q.get("count") or 1),
+            "date": q.get("date") or "",
+            "source": q.get("source") or "账单",
+            "direction": q.get("direction") or "expense",
+        })
+    return {
+        "id": BATCH_OPEN_ID,
+        "kind": "open_batch",
+        "count": len(items),
+        "items": items,
+        "text": open_batch_question(items),
+    }
+
+
+_NUMBERED_ANSWER = re.compile(
+    r"(?:第\s*)?(\d{1,3})\s*(?:条|笔|号)?\s*[.．:：、)）]?\s*"
+    r"(.+?)"
+    r"(?=[、；;,，\s]+(?:第\s*)?\d{1,3}\s*(?:条|笔|号)?\s*[.．:：、)）]?\s*\D|$)",
+    re.S,
+)
+
+
+def _parse_numbered_answers(text: str) -> dict[str, str]:
+    """Read 「1 通讯、2 餐饮、4 先待确认」 into {"1": "通讯", ...}."""
+    found: dict[str, str] = {}
+    for number, answer in _NUMBERED_ANSWER.findall(str(text or "")):
+        cleaned = answer.strip(" \t\r\n、；;,，。")
+        if cleaned:
+            found[str(int(number))] = cleaned
+    return found
+
+
+def _expand_open_batch(answers: dict[str, dict], saved_state: dict) -> dict[str, dict]:
+    batch_ans = answers.get(BATCH_OPEN_ID)
+    saved_batch = saved_state.get("open_batch")
+    if not batch_ans or not isinstance(saved_batch, dict):
+        return answers
+    picked: dict = {}
+    raw_items = batch_ans.get("items") or batch_ans.get("overrides")
+    if isinstance(raw_items, dict):
+        picked.update({str(k): v for k, v in raw_items.items()})
+    if batch_ans.get("answer"):
+        for key, val in _parse_numbered_answers(batch_ans["answer"]).items():
+            picked.setdefault(key, val)
+    expanded = dict(answers)
+    for item in saved_batch.get("items") or []:
+        qid = item.get("id")
+        if not qid or qid in expanded:
+            continue
+        choice = picked.get(str(item.get("index"))) or picked.get(qid)
+        if isinstance(choice, dict):
+            entry = dict(choice)
+            entry["id"] = qid
+            expanded[qid] = entry
+        elif isinstance(choice, str) and choice.strip():
+            expanded[qid] = {"id": qid, "answer": choice.strip()}
+    return expanded
 
 
 def _expand_batch_answers(answers: dict[str, dict], saved_state: dict) -> dict[str, dict]:
@@ -1178,18 +1369,35 @@ def run_month_pipeline(
     pw_map = _parse_password_flags(password_flags or [])
     answers = _load_answers_file(answers_path)
 
-    # Merge any prior answers stored in the latest state for this month if resuming
+    # Merge earlier answers for this month:
+    #  - answers kept from finished (exported) runs, minus 「先待确认」 ones, so a
+    #    later visit only asks what is still open;
+    #  - the latest unfinished round, if it is newer than the last export, in full.
     month_dir = data_dir / "runs" / month
     latest_state_path = _latest_state_file(month_dir)
     saved_owner_assignments: dict[str, str] = {}
-    if latest_state_path and answers:
+    stored_answers, last_export_round = _stored_finished_answers(month_dir)
+    open_state: dict | None = None
+    if latest_state_path:
         try:
-            saved_state = json.loads(latest_state_path.read_text(encoding="utf-8"))
-            saved_owner_assignments = dict(saved_state.get("owner_assignments") or {})
-            merged_answers = dict(saved_state.get("applied_answers") or {})
-            merged_answers.update(answers)
-            answers = _expand_batch_answers(merged_answers, saved_state)
-            for q in saved_state.get("questions", []):
+            candidate = json.loads(latest_state_path.read_text(encoding="utf-8"))
+        except Exception:
+            candidate = None
+        if isinstance(candidate, dict) and int(candidate.get("round") or 0) >= last_export_round:
+            open_state = candidate
+    if answers and open_state is not None:
+        _reject_unknown_answers(answers, open_state)
+    merged_answers = dict(stored_answers)
+    if open_state is not None:
+        merged_answers.update(open_state.get("applied_answers") or {})
+    merged_answers.update(answers)
+    answers = merged_answers
+    if open_state is not None:
+        try:
+            saved_owner_assignments = dict(open_state.get("owner_assignments") or {})
+            answers = _expand_batch_answers(answers, open_state)
+            answers = _expand_open_batch(answers, open_state)
+            for q in open_state.get("questions", []):
                 if q.get("kind") == "owner" and q["id"] in answers:
                     chosen = str(answers[q["id"]].get("answer") or "").strip()
                     if chosen:
@@ -1248,6 +1456,7 @@ def run_month_pipeline(
         _emit_progress(progress, f"第 1 步/共 4 步：有 {len(owner_questions)} 份账单需要确认归属成员。")
         state = {
             "schema_version": 1,
+            "round": _month_round(month_dir),
             "month": month,
             "inputs": [str(p.resolve()) for p in inputs],
             "owner_assignments": {str(p.resolve()): m["label"] for p, m in file_member_pairs},
@@ -1371,7 +1580,7 @@ def run_month_pipeline(
             if raw_ans in TRANSFER_ANSWERS:
                 excluded_non_spending += 1
                 continue
-            if raw_ans in PENDING_ANSWERS:
+            if _is_pending_answer(raw_ans):
                 resolved_records.append({
                     "row": row,
                     "member": member_label,
@@ -1517,6 +1726,7 @@ def run_month_pipeline(
                 "amount": total_amt,
                 "date": first["row"]["date"],
                 "source": source_text,
+                "direction": direction,
             }
             if len(group) > 1:
                 q_obj["count"] = len(group)
@@ -1526,7 +1736,7 @@ def run_month_pipeline(
             continue
 
         raw_ans = str(ans.get("answer") or "").strip()
-        if raw_ans in PENDING_ANSWERS or ans.get("category") == "待确认":
+        if _is_pending_answer(raw_ans) or ans.get("category") == "待确认":
             for item in group:
                 row = item["row"]
                 resolved_records.append({
@@ -1621,7 +1831,7 @@ def run_month_pipeline(
             })
             continue
         raw_ans = str(ans.get("answer") or "").strip()
-        if raw_ans in PENDING_ANSWERS:
+        if _is_pending_answer(raw_ans):
             resolved_records.append({
                 "row": row,
                 "member": member_label,
@@ -1636,7 +1846,7 @@ def run_month_pipeline(
         if raw_ans in TRANSFER_ANSWERS:
             excluded_non_spending += 1
             continue
-        answered_cat = str(ans.get("category") or "").strip() or raw_ans
+        answered_cat = _resolve_category(ans) or str(ans.get("category") or "").strip() or raw_ans
         # Incoming money tagged with an expense category can only be a refund of that
         # expense; never count it as extra spending.
         is_expense_cat = answered_cat in BY_NAME and kind(answered_cat) == "expense"
@@ -1676,8 +1886,10 @@ def run_month_pipeline(
     if open_questions:
         _emit_progress(progress, f"第 3 步/共 4 步：还有 {len(open_questions)} 笔需要你确认。")
         suggested_batch = _build_suggested_batch(open_questions)
+        open_batch = _build_open_batch(open_questions)
         state = {
             "schema_version": 1,
+            "round": _month_round(month_dir),
             "month": month,
             "inputs": [str(p.resolve()) for p in inputs],
             "owner_assignments": {str(p.resolve()): m["label"] for p, m in file_member_pairs},
@@ -1686,6 +1898,8 @@ def run_month_pipeline(
         }
         if suggested_batch is not None:
             state["suggested_batch"] = suggested_batch
+        if open_batch is not None:
+            state["open_batch"] = open_batch
         _state_path, template_path = _save_pending_state(month_dir, state, open_questions)
         payload = {
             "ok": True,
@@ -1704,6 +1918,8 @@ def run_month_pipeline(
         }
         if suggested_batch is not None:
             payload["suggested_batch"] = suggested_batch
+        if open_batch is not None:
+            payload["open_batch"] = open_batch
         return payload
 
     # Commit queued merchant memory updates now that all answers are complete and valid
@@ -1734,7 +1950,7 @@ def run_month_pipeline(
         )
 
     # Step 4: Build MonthView, save 月度数据.json, and export to a new batch directory
-    _emit_progress(progress, "第 4 步/共 4 步：生成月报、长图和 PDF…")
+    _emit_progress(progress, "第 4 步/共 4 步：生成 Excel 月报…")
     resolved_records.sort(key=lambda item: (item["row"]["date"], item["row"]["id"]))
     ym = month.replace("-", "")
     used_ids: set[str] = set()
@@ -1774,6 +1990,16 @@ def run_month_pipeline(
 
     batch_dir = _next_numbered_path(month_dir, "batch-")
     batch_dir.mkdir(parents=True, exist_ok=True)
+    immutable_write(
+        _next_numbered_path(month_dir, "applied-", ".json"),
+        canonical({
+            "schema_version": 1,
+            "round": _month_round(month_dir),
+            "month": month,
+            "batch": batch_dir.name,
+            "applied_answers": _finished_answers_to_keep(answers),
+        }),
+    )
     month_data_path = immutable_write(batch_dir / "月度数据.json", canonical(month_payload))
     view = load_month(month_data_path)
 
@@ -1792,6 +2018,7 @@ def run_month_pipeline(
         auto_categorized=auto_categorized,
         excluded_non_spending=excluded_non_spending,
         history=hist,
+        missing_sources=missing_sources,
     )
     exported.update({
         "action": "exported",

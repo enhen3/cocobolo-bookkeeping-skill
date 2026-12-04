@@ -137,8 +137,8 @@ def export_month(
     auto_categorized: list[dict] | tuple[dict, ...] = (),
     excluded_non_spending: int = 0,
     history: list | None = None,
+    missing_sources: list[str] | tuple[str, ...] = (),
 ) -> dict:
-    from export_share import pdf_bytes, png_bytes
     from export_workbook import workbook_bytes
     from insights import EMPTY_INSIGHTS_TEXT, INSIGHTS_TITLE, compute_insights
     output = safe_output(output)
@@ -153,14 +153,12 @@ def export_month(
     report = json.loads(report_path.read_text(encoding="utf-8"))
     facts = compute_insights(view, history=history)
     workbook = immutable_write(output / "月报.xlsx", workbook_bytes(view, history=history, insights=facts))
-    png = immutable_write(output / "分享.png", png_bytes(view, insights=facts, history=history))
-    pdf = immutable_write(output / "分享.pdf", pdf_bytes(view, insights=facts, history=history))
     note_text = (
         f"{view.title}\n"
         f"收入 {report['net_income']} 元，已确认净支出 {report['net_expenses']} 元，"
         f"结余 {money(D(report['net_income']) - D(report['net_expenses']))} 元。\n"
         f"待确认 {report['pending']} 笔，没有算进净支出。\n"
-        "打开月报.xlsx 看总览、明细、分类汇总和累计。发给家人用分享.png 或分享.pdf。\n"
+        "打开月报.xlsx 看总览、明细、分类汇总和累计。发给家人直接转发这份月报.xlsx 即可。\n"
         "这是整理结果，不是银行对账单，也不是正式会计账。\n"
     )
     note_text += f"\n{INSIGHTS_TITLE}：\n"
@@ -178,6 +176,7 @@ def export_month(
             for item in auto_categorized
         )
     note = immutable_write(output / "核对说明.txt", note_text.encode("utf-8"))
+    status, status_text = household_status(int(report["pending"]), list(missing_sources))
     return {
         "ok": True,
         "synthetic_only": view.fictional,
@@ -187,15 +186,26 @@ def export_month(
         "surplus": money(D(report["net_income"]) - D(report["net_expenses"])),
         "pending_count": report["pending"],
         "pending_amount": money(view.pending_amount),
-        "close_status": report["close_status"],
+        # Household-facing status. The strict ledger gate needs a per-stream
+        # coverage registry that families never set up, so it would always say
+        # "unknown"; it stays in the internal machine report only.
+        "close_status": status,
+        "status_text": status_text,
         "insights": facts,
         "workbook": str(workbook),
-        "share_png": str(png),
-        "share_pdf": str(pdf),
         "ledger": str(ledger_path),
         "note": str(note),
         "beancount_hidden": True,
     }
+
+
+def household_status(pending: int, missing_sources: list[str]) -> tuple[str, str]:
+    """Plain status for families, based only on what this run can actually know."""
+    if missing_sources:
+        return "partial", "这个月还缺：" + "、".join(missing_sources) + "。少了的部分没有当成「没花钱」。"
+    if pending:
+        return "provisional", f"还有 {pending} 笔待确认，没有算进净支出。"
+    return "complete", "交来的账单都已确认完。"
 
 
 def demo(output: Path) -> dict:

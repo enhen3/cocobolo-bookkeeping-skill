@@ -164,13 +164,39 @@ def suggested_batch_question(items: list[dict]) -> str:
         amt = _money(item["amount"])
         source = item.get("source") or "账单"
         count = int(item.get("count") or 1)
+        verb = "收到 " if item.get("direction") == "income" else ""
         if count > 1:
-            desc = f"{shown} {count} 笔共 {amt} 元（{source}）"
+            desc = f"{shown} {count} 笔共 {verb}{amt} 元（{source}）"
         else:
             day = (item.get("date") or "")[5:] or (item.get("date") or "")
-            desc = f"{shown} {amt} 元（{day}，{source}）"
+            desc = f"{shown} {verb}{amt} 元（{day}，{source}）"
         lines.append(f"{idx}. {desc} → 建议：{item['suggested']}")
     lines.append("如果都对，直接回复「都对」；有要改的说编号即可（例如「都对，第 3 条改成购物」或「第 2 条只这一笔」）。")
+    return "\n".join(lines)
+
+
+def open_batch_question(items: list[dict]) -> str:
+    """One numbered list for purposes the bill does not reveal (no suggestion)."""
+    lines = [f"下面这 {len(items)} 笔从账单上看不出用途，请按编号告诉我分别是什么："]
+    for item in items:
+        idx = item["index"]
+        merchant = item.get("merchant") or ""
+        shown = display_merchant(merchant)
+        source = item.get("source") or "账单"
+        amt = _money(item["amount"])
+        count = int(item.get("count") or 1)
+        verb = "收到" if item.get("direction") == "income" else ""
+        if shown == BANK_SERIAL_LABEL:
+            who = f"{source}（未写商户）"
+        else:
+            who = f"{shown}（{source}）"
+        if count > 1:
+            desc = f"{who} {count} 笔共 {verb}{amt} 元"
+        else:
+            day = (item.get("date") or "")[5:] or (item.get("date") or "")
+            desc = f"{day} {who} {verb}{amt} 元"
+        lines.append(f"{idx}. {desc}")
+    lines.append("直接回复编号和分类就行，例如「1 通讯、2 餐饮、3 先待确认」；记不清的可以先待确认，不算进支出。")
     return "\n".join(lines)
 
 

@@ -18,9 +18,9 @@
 >
 > 也可以先看 [最新发布说明](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest)。
 
-作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261203 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
+作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261204 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
 
-*English summary: Turn monthly household statements from Alipay, WeChat Pay, and major Chinese banks into one Excel/WPS workbook plus a phone-friendly share image and PDF—processed locally in a folder you choose, with every unclear purpose confirmed by a person. [Download the install package (household-ledger-skill-preview.zip)](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip), or paste to your local AI assistant: "Please follow https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md to install the Cocobolo bookkeeping skill and tell me the next step."*
+*English summary: Turn monthly household statements from Alipay, WeChat Pay, and major Chinese banks into one Excel/WPS workbook—processed locally in a folder you choose, with every unclear purpose confirmed by a person. [Download the install package (household-ledger-skill-preview.zip)](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip), or paste to your local AI assistant: "Please follow https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md to install the Cocobolo bookkeeping skill and tell me the next step."*
 
 ---
 
@@ -33,11 +33,7 @@
 | ![月报总览页虚构演示](docs/images/overview.jpg) | ![跨月累计页虚构演示](docs/images/cumulative.jpg) |
 | 展示当月结余、收入、净支出、待确认提示，以及「这个月值得注意的 3 件事」、分类占比、跟上月对比，以及每位成员花了多少。示意图中 12 月为：收入 14,875.00 元、已确认净支出 7,584.33 元、结余 7,290.67 元、待确认 1,387.59 元。 | 把今年已整理的月份汇总到一页：全年收入/净支出/结余合计、各月变化表和柱状图、各月分类支出对照（虚构演示，3 个月示例）。 |
 
-**手机分享长图（虚构演示）**：导出的 PNG 长图（同时提供一份 PDF），适合直接发到家庭微信群，手机上不用横屏也能看清重点。
-
-![手机分享长图虚构演示](docs/images/share.jpg)
-
-每个月最终会生成一份 Excel/WPS 工作簿（包含「总览」「明细」「分类汇总」「累计」4 页），外加一张手机分享长图和一份 PDF。安装包里自带一份**虚构的 2026 年 11 月演示账**，用来提前看效果：收入 14,500.00 元，已确认净支出 7,798.90 元，结余 6,701.10 元，另有 1 笔 320.00 元待确认（不计入结余）。
+每个月最终会生成一份 Excel/WPS 工作簿（包含「总览」「明细」「分类汇总」「累计」4 页），Excel 和 WPS 都能打开，手机微信里也能直接转发。安装包里自带一份**虚构的 2026 年 11 月演示账**，用来提前看效果：收入 14,500.00 元，已确认净支出 7,798.90 元，结余 6,701.10 元，另有 1 笔 320.00 元待确认（不计入结余）。
 
 ## 三步上手
 
@@ -52,16 +48,16 @@
    - 「帮我整理这个月的账单」
    - 「先给我看演示」（先看一份虚构示范月报）
 
-   助手会先用白话打招呼，说明账单存在本地、整理时哪些内容会经过模型服务、不用敲命令、支持哪些账单、会生成 Excel/WPS 月报与分享长图和 PDF、每笔用途由你确认、越用越聪明、下个月大约 10 分钟；然后先带你看看演示，再一次只问一个问题。
+   助手会先用白话打招呼，说明账单存在本地、整理时哪些内容会经过模型服务、不用敲命令、支持哪些账单、会生成 Excel/WPS 月报、每笔用途由你确认、越用越聪明、下个月大约 10 分钟；然后先带你看看演示，再一次只问一个问题。
 
 ## 用起来是什么样
 
 第一次使用会先欢迎、说明特点，再按 4 步走：
 
-1. **先看虚构示范**：直接生成一份虚构月报、长图和 PDF，让你先看到成品长什么样。
+1. **先看虚构示范**：直接生成一份虚构月报，让你先看到成品长什么样。
 2. **一次一个地问 3 个问题**：记谁的账（昵称即可）、账单主要来自哪里、账单和月报放在哪个文件夹。
 3. **交出这个月的账单**：把导出的账单交给助手，它会自动核对和归类，只问看不出用途的那几笔。
-4. **拿到成品**：得到一份 Excel/WPS 月报，以及能发微信的长图和 PDF。
+4. **拿到成品**：得到一份 Excel/WPS 月报。
 
 大概需要多少时间：
 
@@ -75,7 +71,7 @@
 
 1. 导出新一个月的账单，交给助手，说「**接着整理 12 月**」（把月份换成实际月份）。
 2. 它会自动读回你上个月在「明细」里改过的分类和说明、套用已经记住的商户、填上跟上个月的对比，**只问新出现的未确认笔**。
-3. 工作簿里会自动更新「累计」页（今年合计、各月变化、各月分类对照）。总览页和分享长图里会有「**这个月值得注意的 3 件事**」——只写事实，例如哪一类比上月多花了多少、有没有少见的大额支出、还有几笔没确认；不说教，也不给投资建议。
+3. 工作簿里会自动更新「累计」页（今年合计、各月变化、各月分类对照）。总览页里会有「**这个月值得注意的 3 件事**」——只写事实，例如哪一类比上月多花了多少、有没有少见的大额支出、还有几笔没确认；不说教，也不给投资建议。
 
 ## 越用越聪明
 
