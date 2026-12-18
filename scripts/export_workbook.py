@@ -169,9 +169,10 @@ def workbook_bytes(
     *,
     history: list[MonthView] | None = None,
     insights: list[dict] | None = None,
+    highlights: dict | None = None,
 ) -> bytes:
     raw = io.BytesIO()
-    build_workbook(view, history=history, insights=insights).save(raw)
+    build_workbook(view, history=history, insights=insights, highlights=highlights).save(raw)
     source = zipfile.ZipFile(io.BytesIO(raw.getvalue()))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
@@ -195,6 +196,7 @@ def build_workbook(
     *,
     history: list[MonthView] | None = None,
     insights: list[dict] | None = None,
+    highlights: dict | None = None,
 ) -> Workbook:
     hist = normalize_history(view, history)
     facts = compute_insights(view, history=hist) if insights is None else list(insights)[:3]
@@ -695,7 +697,11 @@ def build_workbook(
     summary.print_area = f"A1:H{end + 6}"
     _disable_fit(summary)
     cum = _build_cumulative_sheet(wb, view, hist)
-    wb._sheets = [ws, detail, summary, cum, cats, hs, meta]
+    if highlights is None:
+        from highlights import compute_highlights
+        highlights = compute_highlights(view, hist)
+    looks = _build_highlights_sheet(wb, view, highlights)
+    wb._sheets = [ws, detail, summary, cum, looks, cats, hs, meta]
     return wb
 
 
@@ -981,3 +987,175 @@ def _build_cumulative_sheet(wb: Workbook, view: MonthView, hist: list[MonthView]
     _disable_fit(cum)
     _fit_cumulative_to_pages(cum, cat_start)
     return cum
+
+
+def _build_highlights_sheet(wb: Workbook, view: MonthView, highlights: dict):
+    """「消费洞察」: plain facts computed by the program, never read back."""
+    from highlights import FIXED_TITLE, HIGHLIGHTS_TITLE, TRAITS_TITLE
+
+    sheet = wb.create_sheet(HIGHLIGHTS_TITLE, 4)
+    sheet.sheet_view.showGridLines = False
+    sheet.sheet_properties.tabColor = PENDING
+    paint(sheet, 80, 9, PAGE)
+    widths = [12, 12, 12, 12, 12, 12, 12, 2, 2]
+    for index, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+
+    def band(row, text, size=11, bold=True, color=INK, bg=PAGE, height=20):
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=7)
+        cell = sheet.cell(row, 1, text)
+        cell.font = font(size, bold, color)
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        for col in range(1, 8):
+            sheet.cell(row, col).fill = fill(bg)
+        sheet.row_dimensions[row].height = height
+
+    def header(row, labels, spans):
+        col = 1
+        for label, span in zip(labels, spans):
+            if span > 1:
+                sheet.merge_cells(start_row=row, start_column=col, end_row=row, end_column=col + span - 1)
+            cell = sheet.cell(row, col, label)
+            cell.font = font(8, True, "FFFFFF")
+            cell.alignment = Alignment(horizontal="left" if col == 1 else "center", vertical="center")
+            for c in range(col, col + span):
+                sheet.cell(row, c).fill = fill(HEADER)
+            col += span
+        sheet.row_dimensions[row].height = 18
+
+    def line(row, values, spans, *, bg, money_cols=(), bold=False, color=INK):
+        col = 1
+        for index, (value, span) in enumerate(zip(values, spans)):
+            if span > 1:
+                sheet.merge_cells(start_row=row, start_column=col, end_row=row, end_column=col + span - 1)
+            cell = sheet.cell(row, col, value)
+            cell.font = font(9, bold, color)
+            if index in money_cols:
+                cell.number_format = "#,##0.00"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif isinstance(value, int):
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            else:
+                cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            for c in range(col, col + span):
+                sheet.cell(row, c).fill = fill(bg)
+                sheet.cell(row, c).border = THIN
+            col += span
+        sheet.row_dimensions[row].height = 18
+
+    band(1, HIGHLIGHTS_TITLE, 16, height=26)
+    band(2, "下面都由程序按已确认的交易算出，待确认的没有算进来。固定扣款是按名称和历史月份推测的，请自己看一眼。这一页改了不会被读回。",
+         9, False, MUTED, height=30)
+    row = 4
+
+    band(row, TRAITS_TITLE)
+    row += 1
+    traits = highlights.get("traits") or []
+    if traits:
+        for offset, item in enumerate(traits):
+            line(row, [item["label"], item["detail"]], [2, 5], bg=PAPER if offset % 2 == 0 else CHIP, bold=False)
+            sheet.cell(row, 1).font = font(9, True, INK)
+            row += 1
+    else:
+        line(row, ["这个月还没有已确认的支出。"], [7], bg=PAPER)
+        row += 1
+    row += 1
+
+    band(row, FIXED_TITLE)
+    row += 1
+    header(row, ["对方", "分类", "每月（元）", "一年约（元）", "为什么列出来"], [2, 1, 1, 1, 2])
+    row += 1
+    fixed = highlights.get("fixed_charges") or []
+    if fixed:
+        for offset, item in enumerate(fixed):
+            line(row, [item["merchant"], item["category"], float(item["monthly"]), float(item["yearly"]), item["reason"]],
+                 [2, 1, 1, 1, 2], bg=PAPER if offset % 2 == 0 else CHIP, money_cols=(2, 3))
+            row += 1
+        line(row, ["合计", "", float(highlights["fixed_monthly_total"]), float(highlights["fixed_yearly_total"]), ""],
+             [2, 1, 1, 1, 2], bg=PENDING_BG, money_cols=(2, 3), bold=True, color=PENDING)
+        row += 1
+    else:
+        line(row, ["这个月没有找到。"], [7], bg=PAPER)
+        row += 1
+    row += 1
+
+    tops = highlights.get("top_merchants") or {}
+    for title, key in (("花得最多的商户（按金额）", "by_amount"), ("去得最多的商户（按次数，2 次以上）", "by_count")):
+        band(row, title)
+        row += 1
+        header(row, ["对方", "分类", "金额（元）", "笔数"], [3, 2, 1, 1])
+        row += 1
+        items = tops.get(key) or []
+        if items:
+            for offset, item in enumerate(items):
+                line(row, [item["merchant"], item["category"], float(item["amount"]), item["count"]],
+                     [3, 2, 1, 1], bg=PAPER if offset % 2 == 0 else CHIP, money_cols=(2,))
+                row += 1
+        else:
+            line(row, ["这个月没有。"], [7], bg=PAPER)
+            row += 1
+        row += 1
+
+    split = highlights.get("week_split") or {}
+    band(row, "工作日和周末（不算居住）")
+    row += 1
+    header(row, ["", "天数", "合计（元）", "日均（元）"], [3, 2, 1, 1])
+    row += 1
+    for offset, (label, days, total, daily) in enumerate((
+        ("工作日（周一到周五）", split.get("weekday_days", 0), split.get("weekday_total", "0"), split.get("weekday_daily", "0")),
+        ("周末（周六、周日）", split.get("weekend_days", 0), split.get("weekend_total", "0"), split.get("weekend_daily", "0")),
+    )):
+        line(row, [label, days, float(total), float(daily)], [3, 2, 1, 1], bg=PAPER if offset % 2 == 0 else CHIP, money_cols=(2, 3))
+        row += 1
+    row += 1
+
+    sheet.row_breaks.append(Break(id=row - 1))
+    band(row, "每天花了多少（不算居住，颜色越深花得越多）")
+    row += 1
+    for index, name in enumerate(("一", "二", "三", "四", "五", "六", "日"), 1):
+        cell = sheet.cell(row, index, "周" + name)
+        cell.font = font(8, True, "FFFFFF")
+        cell.fill = fill(HEADER)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    sheet.row_dimensions[row].height = 18
+    row += 1
+    daily = highlights.get("daily") or {}
+    days = sorted(daily)
+    first_amount_row = None
+    last_amount_row = row
+    if days:
+        start_col = datetime.strptime(days[0], "%Y-%m-%d").weekday()
+        position = start_col
+        week_row = row
+        for day in days:
+            col = position % 7 + 1
+            if position and position % 7 == 0:
+                week_row += 2
+            label_cell = sheet.cell(week_row, col, f"{int(day[5:7])}/{int(day[8:10])}")
+            label_cell.font = font(7, color=MUTED)
+            label_cell.fill = fill(PAPER)
+            label_cell.alignment = Alignment(horizontal="center", vertical="bottom")
+            amount_cell = sheet.cell(week_row + 1, col, float(daily[day]))
+            amount_cell.number_format = '#,##0;-#,##0;"·"'
+            amount_cell.font = font(9, color=INK)
+            amount_cell.alignment = Alignment(horizontal="center", vertical="center")
+            amount_cell.border = THIN
+            if first_amount_row is None:
+                first_amount_row = week_row + 1
+            last_amount_row = week_row + 1
+            position += 1
+        for r in range(row, last_amount_row + 1):
+            sheet.row_dimensions[r].height = 14 if (r - row) % 2 == 0 else 24
+        from openpyxl.formatting.rule import ColorScaleRule
+        sheet.conditional_formatting.add(
+            f"A{first_amount_row}:G{last_amount_row}",
+            ColorScaleRule(start_type="num", start_value=0, start_color="FFFCF7", end_type="max", end_color=EXPENSE),
+        )
+    end_row = last_amount_row
+    sheet.page_setup.orientation = "portrait"
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+    sheet.print_options.horizontalCentered = True
+    sheet.page_margins = PageMargins(left=0.4, right=0.4, top=0.4, bottom=0.35, header=0, footer=0)
+    sheet.print_area = f"A1:G{end_row}"
+    _disable_fit(sheet)
+    return sheet

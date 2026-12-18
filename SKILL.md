@@ -16,7 +16,7 @@ examples_en: ["Organize this month's Alipay, WeChat, and bank statements into on
 
 当前预览版 1.0.0-preview.20261218，作者 Cocobolo（Soren），自有内容采用 GPL-2.0-only，见 [LICENSE.txt](LICENSE.txt) 和 [版权范围](COPYRIGHT.txt)。公开源码入口为 https://github.com/enhen3/cocobolo-bookkeeping-skill。安装和记账不授权 push 或发布。面向不会用终端的家庭；入口是 `scripts/run_month.py`，由你来调用。用户不需要自己敲命令。
 
-家庭看到的成品是一个月一份工作簿（总览、明细、分类汇总、累计），Excel 和 WPS 都能打开，发微信直接转发这个文件。本版不再生成长图和 PDF。不要把 HTML 当主输出，也不要让用户看见底层账本软件的名字。底层仍用 `scripts/ledger.py` 生成候选账本并校验；正式账本由原有发布入口的唯一主写者处理。
+家庭看到的成品是一个月一份工作簿（总览、明细、分类汇总、累计、消费洞察），Excel 和 WPS 都能打开，发微信直接转发这个文件。本版不再生成长图和 PDF。不要把 HTML 当主输出，也不要让用户看见底层账本软件的名字。底层仍用 `scripts/ledger.py` 生成候选账本并校验；正式账本由原有发布入口的唯一主写者处理。
 
 ## 第一次见面怎么说
 
@@ -57,10 +57,15 @@ examples_en: ["Organize this month's Alipay, WeChat, and bank statements into on
 4. 真实月份使用一站式命令：`scripts/run_month.py month --data-dir <私有目录> --month YYYY-MM --inputs <账单文件...> [--member 昵称=<文件> ...] [--password <文件>=<密码> ...] [--answers <回答文件>]`。
    - **续月入口（「接着整理 X 月」）**：当用户说「接着整理 X 月」（或「接着整理下个月」）时，先告诉对方「大约 10 分钟，主要是你导出账单的时间」，再运行 `scripts/run_month.py next-month --data-dir <私有目录> --inputs <账单文件...> [--month YYYY-MM] [--answers <回答文件>]`。不传 `--month` 时默认接在上次最新批次的下一个月；会自动读回上月「明细」改动并更新商户记忆、自动带入上月对比数据、按记忆自动归类，只问新出现的未确认商户。
    - 脚本会自动检测账单格式、先读回上月「明细」里用户改过的分类并更新商户记忆、去重与匹配银行/平台账单、按家庭商户记忆自动归类（同一商户多笔合并成 1 个问题，必要时附保守参考选项但绝不擅自套用）。
-   - 如有需要人工确认的交易（归属、重复、退款、划转或用途），脚本会保存可续跑状态并返回 `action: "needs_answers"` 及问题清单。你把问题用人话逐个问清，整理回答后带上 `--answers` 再调一次即可导出 `月报.xlsx`（含「累计」跨月页与「这个月值得注意的 3 件事」）、`核对说明.txt` 与 `月度数据.json`。
+   - 如有需要人工确认的交易（归属、重复、退款、划转或用途），脚本会保存可续跑状态并返回 `action: "needs_answers"` 及问题清单。你把问题用人话逐个问清，整理回答后带上 `--answers` 再调一次即可导出 `月报.xlsx`（含「累计」跨月页、「消费洞察」页与「这个月值得注意的 3 件事」）、`核对说明.txt` 与 `月度数据.json`。
    - 如用户想让助手忘掉某家商户的记忆规则，运行 `scripts/run_month.py forget --data-dir <私有目录> --merchant <商户名>`。
    - 如需单独读回某份「明细」改动，也可运行 `scripts/run_month.py readback --workbook <月报.xlsx>`；表格结构坏了就说明原因并跳过，不要猜。
-5. 环境检查用 `scripts/run_month.py doctor`。默认不要求可选的高级查看器，不要装进默认环境。
+5. **月报导出后，先在对话里说结论**：用一两句话说结余、净支出和还有几笔待确认（数字取自返回 JSON 的 `income`、`net_expenses`、`surplus`、`pending_count`），再从 `highlights.traits` 和 `highlights.fixed_charges` 里挑最值得说的一两条（例如「每月固定扣的钱合计多少、一年约多少」），最后告诉用户 Excel 在哪，可以直接问账。不要把整份 JSON 念出来。
+6. **问账本**：用户问「这个月吃饭花了多少」「爱人上个月花了多少」「今年在超市花了多少」这类问题时，运行 `scripts/run_month.py ask --data-dir <私有目录> [--month YYYY-MM ...|--year YYYY] [--category 分类] [--merchant 关键词] [--member 昵称]`（演示账用 `--month-data <演示输出目录>/月度数据.json`）。不传月份时默认最近整理的那个月，单月会自动和上一个月比。
+   - 把用户的话翻成过滤条件：分类只能用 12 个家庭分类之一（「吃饭」用「餐饮」，「打车」「地铁」用「交通」）；问某家店或某种渠道（「外卖」「美团」「超市」）用 `--merchant` 关键词，它会在对方和说明里找；成员用他们给的昵称。拿不准就问一句，别猜。
+   - 原样转述 `answer_text`，需要时再列 `transactions` 里的几笔。**数字只能来自返回结果，不要自己加减、估算或换算**；`ok: false` 时把 `error` 用人话说出来。待确认的钱已单独说明，不要算进去。
+   - 这个命令只读，不改任何文件，可以随时问。
+7. 环境检查用 `scripts/run_month.py doctor`。默认不要求可选的高级查看器，不要装进默认环境。
 
 ## 要问的话
 
