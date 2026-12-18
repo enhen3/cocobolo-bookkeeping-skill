@@ -494,7 +494,7 @@ class InsightsTests(unittest.TestCase):
             self.assertEqual(v2.previous_expense, D("100.00"))
 
     def test_empty_insights_rendering_and_demo_insights(self):
-        # Empty insights case renders EMPTY_INSIGHTS_TEXT cleanly on workbook, share PNG/PDF, and note
+        # Empty insights case renders EMPTY_INSIGHTS_TEXT cleanly on workbook and note
         empty_view = _make_view("2026-11", [
             ("2026-11-02", "工资收入", "示例公司", "5000.00", "已确认", ""),
             ("2026-11-05", "餐饮", "示例餐馆", "45.00", "已确认", ""),

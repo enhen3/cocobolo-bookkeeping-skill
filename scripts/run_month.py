@@ -140,6 +140,7 @@ def export_month(
     missing_sources: list[str] | tuple[str, ...] = (),
 ) -> dict:
     from export_workbook import workbook_bytes
+    from highlights import compute_highlights, note_lines
     from insights import EMPTY_INSIGHTS_TEXT, INSIGHTS_TITLE, compute_insights
     output = safe_output(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -152,13 +153,14 @@ def export_month(
     report_path = write_report(ledger_path, view.month, config, internal_dir / "机器报告")
     report = json.loads(report_path.read_text(encoding="utf-8"))
     facts = compute_insights(view, history=history)
-    workbook = immutable_write(output / "月报.xlsx", workbook_bytes(view, history=history, insights=facts))
+    looks = compute_highlights(view, history)
+    workbook = immutable_write(output / "月报.xlsx", workbook_bytes(view, history=history, insights=facts, highlights=looks))
     note_text = (
         f"{view.title}\n"
         f"收入 {report['net_income']} 元，已确认净支出 {report['net_expenses']} 元，"
         f"结余 {money(D(report['net_income']) - D(report['net_expenses']))} 元。\n"
         f"待确认 {report['pending']} 笔，没有算进净支出。\n"
-        "打开月报.xlsx 看总览、明细、分类汇总和累计。发给家人直接转发这份月报.xlsx 即可。\n"
+        "打开月报.xlsx 看总览、明细、分类汇总、累计和消费洞察。发给家人直接转发这份月报.xlsx 即可。\n"
         "这是整理结果，不是银行对账单，也不是正式会计账。\n"
     )
     note_text += f"\n{INSIGHTS_TITLE}：\n"
@@ -166,6 +168,7 @@ def export_month(
         note_text += "".join(f"- {item['text']}\n" for item in facts)
     else:
         note_text += f"- {EMPTY_INSIGHTS_TEXT}\n"
+    note_text += "\n".join(note_lines(looks)) + "\n"
     if excluded_non_spending:
         note_text += f"\n已跳过内部划转/代付/借款 {excluded_non_spending} 笔，未计入收支。\n"
     if warnings:
@@ -192,6 +195,7 @@ def export_month(
         "close_status": status,
         "status_text": status_text,
         "insights": facts,
+        "highlights": {key: value for key, value in looks.items() if key != "daily"},
         "workbook": str(workbook),
         "ledger": str(ledger_path),
         "note": str(note),
@@ -212,6 +216,7 @@ def demo(output: Path) -> dict:
     view = load_month(DEMO_FIXTURE)
     output = safe_output(output)
     materialize_sources(view, output / "账单原件")
+    immutable_write(output / "月度数据.json", DEMO_FIXTURE.read_bytes())
     result = export_month(view, output)
     result["sources_parsed"] = len(view.transactions)
     result["fictional"] = True
@@ -249,6 +254,14 @@ def main(argv=None) -> int:
     next_monthly.add_argument("--answers", type=Path, default=None)
     next_monthly.add_argument("--member", action="append", default=[])
     next_monthly.add_argument("--password", action="append", default=[])
+    asking = commands.add_parser("ask")
+    asking.add_argument("--data-dir", type=Path, default=None)
+    asking.add_argument("--month", action="append", default=[])
+    asking.add_argument("--year", default=None)
+    asking.add_argument("--month-data", type=Path, action="append", default=[])
+    asking.add_argument("--category", default=None)
+    asking.add_argument("--merchant", default=None)
+    asking.add_argument("--member", default=None)
     forgotten = commands.add_parser("forget")
     forgotten.add_argument("--data-dir", type=Path, required=True)
     forgotten.add_argument("--merchant", required=True)
@@ -311,6 +324,25 @@ def main(argv=None) -> int:
                 "action": "error",
                 "error": f"整理账单时遇到问题：{exc}",
                 "what_you_can_do": "请检查账单文件路径、格式和数据目录权限后重试。",
+            })
+    if args.command == "ask":
+        from ask import AskError, answer
+        try:
+            return _print(answer(
+                data_dir=args.data_dir,
+                months=args.month,
+                year=args.year,
+                files=args.month_data,
+                category=args.category,
+                merchant=args.merchant,
+                member=args.member,
+            ))
+        except (AskError, ValueError, KeyError, OSError) as exc:
+            return _print({
+                "ok": False,
+                "action": "error",
+                "error": str(exc),
+                "what_you_can_do": "换个说法再问，或者先整理这个月的账单。",
             })
     if args.command == "forget":
         import memory

@@ -1,4 +1,4 @@
-"""Month view shared by the workbook, the share image and the hidden ledger."""
+"""Month view shared by the workbook and the hidden ledger."""
 from __future__ import annotations
 
 import json

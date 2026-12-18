@@ -1,6 +1,6 @@
 # Cocobolo_AI记账skill
 
-帮家里把这个月的支付宝、微信和银行账单，整理成一份 Excel/WPS 能打开的月报，再导出能发微信的长图和 PDF。
+帮家里把这个月的支付宝、微信和银行账单，整理成一份 Excel/WPS 能打开的月报，这个文件可以直接转发到微信。
 
 ## 复制这句话发给你的 AI（推荐）
 
@@ -18,7 +18,7 @@
 >
 > 也可以先看 [最新发布说明](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest)。
 
-作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261204 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
+作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261218 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
 
 *English summary: Turn monthly household statements from Alipay, WeChat Pay, and major Chinese banks into one Excel/WPS workbook—processed locally in a folder you choose, with every unclear purpose confirmed by a person. [Download the install package (household-ledger-skill-preview.zip)](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip), or paste to your local AI assistant: "Please follow https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md to install the Cocobolo bookkeeping skill and tell me the next step."*
 
@@ -33,7 +33,7 @@
 | ![月报总览页虚构演示](docs/images/overview.jpg) | ![跨月累计页虚构演示](docs/images/cumulative.jpg) |
 | 展示当月结余、收入、净支出、待确认提示，以及「这个月值得注意的 3 件事」、分类占比、跟上月对比，以及每位成员花了多少。示意图中 12 月为：收入 14,875.00 元、已确认净支出 7,584.33 元、结余 7,290.67 元、待确认 1,387.59 元。 | 把今年已整理的月份汇总到一页：全年收入/净支出/结余合计、各月变化表和柱状图、各月分类支出对照（虚构演示，3 个月示例）。 |
 
-每个月最终会生成一份 Excel/WPS 工作簿（包含「总览」「明细」「分类汇总」「累计」4 页），Excel 和 WPS 都能打开，手机微信里也能直接转发。安装包里自带一份**虚构的 2026 年 11 月演示账**，用来提前看效果：收入 14,500.00 元，已确认净支出 7,798.90 元，结余 6,701.10 元，另有 1 笔 320.00 元待确认（不计入结余）。
+每个月最终会生成一份 Excel/WPS 工作簿（包含「总览」「明细」「分类汇总」「累计」「消费洞察」5 页），Excel 和 WPS 都能打开，手机微信里也能直接转发。安装包里自带一份**虚构的 2026 年 11 月演示账**，用来提前看效果：收入 14,500.00 元，已确认净支出 7,798.90 元，结余 6,701.10 元，另有 1 笔 320.00 元待确认（不计入结余）。
 
 ## 三步上手
 
@@ -66,6 +66,23 @@
 - **之后每个月**：大约 10 分钟，主要也是导出账单的时间。
 
 整个过程**你不需要打开终端**，也不需要自己敲命令。
+
+## 整理完直接问账
+
+月报出来以后，不用翻表格，直接问助手就行，比如：
+
+- 「这个月吃饭花了多少？」
+- 「爱人这个月花了多少？」
+- 「今年在超市一共花了多少？」
+
+助手会让程序去算，再把结果告诉你，例如「2026 年 11 月，餐饮共 1,569.40 元，13 笔。最大一笔是 11-15「示例火锅店」428.00 元。另有 1 笔共 320.00 元还没确认用途，没算进去。」数字都是程序算的，助手不自己估。
+
+工作簿里新增的「**消费洞察**」页会列出：
+
+- **这个月的消费特点**：最大开销是哪一类、周末和工作日谁花得多、小额支出多不多。
+- **可能每月固定扣的钱**：房租物业、话费套餐、会员订阅，以及连续几个月金额相近的扣款，并算出一年大约多少钱。这是按名称和历史月份推测的，请自己看一眼。
+- **花得最多 / 去得最多的商户**。
+- **每天花了多少**：按日历排开，颜色越深花得越多（不算房租物业）。
 
 ## 下个月怎么继续
 
