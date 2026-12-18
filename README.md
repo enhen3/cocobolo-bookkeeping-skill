@@ -1,6 +1,6 @@
 # Cocobolo_AI记账skill
 
-帮家里把这个月的支付宝、微信和银行账单，整理成一份 Excel/WPS 能打开的月报，再导出能发微信的长图和 PDF。
+帮家里把这个月的支付宝、微信和银行账单，整理成一份 Excel/WPS 能打开的月报，这个文件可以直接转发到微信。
 
 ## 复制这句话发给你的 AI（推荐）
 
@@ -18,7 +18,7 @@
 >
 > 也可以先看 [最新发布说明](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest)。
 
-作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261204 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
+作者 Cocobolo（Soren）· 预览版 1.0.0-preview.20261218 · 自有内容 [GPL-2.0-only](LICENSE.txt)。技能本身免费；聊天和模型可能另有费用，不是本项目收取的。
 
 *English summary: Turn monthly household statements from Alipay, WeChat Pay, and major Chinese banks into one Excel/WPS workbook—processed locally in a folder you choose, with every unclear purpose confirmed by a person. [Download the install package (household-ledger-skill-preview.zip)](https://github.com/enhen3/cocobolo-bookkeeping-skill/releases/latest/download/household-ledger-skill-preview.zip), or paste to your local AI assistant: "Please follow https://raw.githubusercontent.com/enhen3/cocobolo-bookkeeping-skill/main/INSTALL_FOR_AI.md to install the Cocobolo bookkeeping skill and tell me the next step."*
 

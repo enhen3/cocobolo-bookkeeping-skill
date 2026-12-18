@@ -156,15 +156,36 @@ def _stored_finished_answers(month_dir: Path) -> tuple[dict[str, dict], int]:
     return merged, last_round
 
 
-def _finished_answers_to_keep(answers: dict[str, dict]) -> dict[str, dict]:
+def _finished_answers_to_keep(
+    answers: dict[str, dict], scopes: dict[str, list[str]] | None = None
+) -> dict[str, dict]:
+    """Answers worth replaying on a later visit to the same month.
+
+    A merchant-purpose answer is pinned to the transactions it was given for
+    (``scope_ids``). A later rerun that adds another row from the same merchant
+    then asks again instead of silently reusing, say, a 「只这一笔」 answer.
+    """
+    scopes = scopes or {}
     kept = {}
     for qid, entry in answers.items():
         if qid in BATCH_ANSWER_IDS or not isinstance(entry, dict):
             continue
         if _is_pending_answer(str(entry.get("answer") or "").strip()) or entry.get("category") == "待确认":
             continue
+        if qid in scopes:
+            entry = {**entry, "scope_ids": sorted(scopes[qid])}
         kept[qid] = entry
     return kept
+
+
+def _answer_in_scope(ans: dict | None, row_ids: list[str]) -> dict | None:
+    """Drop a stored answer whose transactions no longer cover this question."""
+    if not ans:
+        return ans
+    scope = ans.get("scope_ids")
+    if isinstance(scope, list) and not set(row_ids) <= {str(x) for x in scope}:
+        return None
+    return ans
 
 
 def _reject_unknown_answers(answers: dict[str, dict], open_state: dict) -> None:
@@ -1528,6 +1549,7 @@ def run_month_pipeline(
     _emit_progress(progress, "第 3 步/共 4 步：按你之前的习惯分类并检查需要确认的交易…")
     initial_memory_rules = memory.load_rules(data_dir)
     pending_memory_ops: list[dict] = []
+    answer_scopes: dict[str, list[str]] = {}
     open_questions: list[dict] = list(dup_questions)
     auto_categorized: list[dict] = []
     resolved_records: list[dict] = []
@@ -1669,8 +1691,11 @@ def run_month_pipeline(
             qid = _question_id("purpose", [f"merchant:{key[1]}:{key[2]}"])
         else:
             qid = _question_id("purpose", group_ids)
-        ans = answers.get(qid)
-        if not ans:
+        ans = _answer_in_scope(answers.get(qid), group_ids)
+        if ans:
+            answer_scopes[qid] = group_ids
+        else:
+            answers.pop(qid, None)
             combined_goods = " ".join((item["row"].get("goods") or "").strip() for item in group)
             suggested = None if mem["status"] == "conflict" else _suggest_category(merchant, direction, combined_goods)
             total_amt = money(sum((abs(item["amt"]) for item in group), Decimal("0.00")))
@@ -1997,7 +2022,7 @@ def run_month_pipeline(
             "round": _month_round(month_dir),
             "month": month,
             "batch": batch_dir.name,
-            "applied_answers": _finished_answers_to_keep(answers),
+            "applied_answers": _finished_answers_to_keep(answers, answer_scopes),
         }),
     )
     month_data_path = immutable_write(batch_dir / "月度数据.json", canonical(month_payload))

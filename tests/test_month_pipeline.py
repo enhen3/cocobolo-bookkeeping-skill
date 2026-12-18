@@ -737,6 +737,48 @@ class MerchantMemoryTests(unittest.TestCase):
             self.assertEqual(res3["action"], "needs_answers")
             self.assertEqual(len(res3["questions"]), 4)
 
+    def test_one_off_answer_is_not_reused_for_new_rows_from_same_merchant(self):
+        with tempfile.TemporaryDirectory(prefix="ledger-month-oneoff-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "private"
+            first_rows = [("2026-11-02 10:00:00", "200.00", "支出", "余额", "示例朋友阿明", "", "交易成功", "OO-1")]
+            ali = _write_alipay_csv(root / "oneoff_ali.csv", first_rows)
+            base = ("month", "--data-dir", str(data_dir), "--month", "2026-11")
+
+            code, res1, _ = _run_cli(*base, "--inputs", str(ali))
+            self.assertEqual(res1["action"], "needs_answers")
+            self.assertIn("round_note", res1)
+            q = next(q for q in res1["questions"] if q["kind"] == "purpose")
+            ans = root / "oneoff_ans.json"
+            ans.write_text(json.dumps([{"id": q["id"], "answer": "人情礼物，只这一笔"}], ensure_ascii=False), encoding="utf-8")
+            code, res2, _ = _run_cli(*base, "--inputs", str(ali), "--answers", str(ans))
+            self.assertEqual(res2["action"], "exported")
+            self.assertEqual(memory.lookup(data_dir, "示例朋友阿明", "expense")["status"], "none")
+
+            # Same rows again: the one-off answer still covers them, nothing is re-asked.
+            code, res3, _ = _run_cli(*base, "--inputs", str(ali))
+            self.assertEqual(res3["action"], "exported")
+            self.assertEqual(res3["net_expenses"], "200.00")
+
+            # A new row from the same merchant must be asked, not silently filed as 人情礼物.
+            ali2 = _write_alipay_csv(root / "oneoff_ali2.csv", first_rows + [
+                ("2026-11-20 10:00:00", "50.00", "支出", "余额", "示例朋友阿明", "", "交易成功", "OO-2"),
+            ])
+            code, res4, _ = _run_cli(*base, "--inputs", str(ali2))
+            self.assertEqual(res4["action"], "needs_answers")
+            purpose = [q for q in res4["questions"] if q["kind"] == "purpose"]
+            self.assertEqual(len(purpose), 1)
+            self.assertEqual(purpose[0]["id"], q["id"])
+            self.assertEqual(purpose[0].get("count"), 2)
+
+            ans2 = root / "oneoff_ans2.json"
+            ans2.write_text(json.dumps([{"id": q["id"], "answer": "餐饮，只这一笔"}], ensure_ascii=False), encoding="utf-8")
+            code, res5, _ = _run_cli(*base, "--inputs", str(ali2), "--answers", str(ans2))
+            self.assertEqual(res5["action"], "exported")
+            self.assertEqual(res5["net_expenses"], "250.00")
+            view = load_month(Path(res5["month_data"]))
+            self.assertTrue(all(t.category == "餐饮" for t in view.transactions if "阿明" in t.merchant))
+
     def test_suggested_batch_confirm_and_override(self):
         with tempfile.TemporaryDirectory(prefix="ledger-batch-") as tmp:
             root = Path(tmp)
@@ -825,6 +867,7 @@ class MerchantMemoryTests(unittest.TestCase):
         self.assertIn("scripts/run_month.py month", skill_text)
         self.assertIn("scripts/run_month.py next-month", skill_text)
         self.assertIn("接着整理 X 月", skill_text)
+        self.assertIn("`round_note` 每轮必发一次", skill_text)
         self.assertIn("大约 10 分钟，主要是你导出账单的时间", skill_text)
         body_lines = skill_text.split("---", 2)[2].splitlines()
         self.assertLessEqual(len(body_lines), 200)
